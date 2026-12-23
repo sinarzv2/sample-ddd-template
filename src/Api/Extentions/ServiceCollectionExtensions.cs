@@ -30,9 +30,10 @@ public static class ServiceCollectionExtensions
 {
     public static void AddDbContext(this IServiceCollection services, IConfiguration configuration)
     {
+        var connectionString = configuration.GetConnectionString("SqlServer");
         services.AddDbContext<ApplicationDbContext>(options =>
         {
-            options.UseSqlServer(configuration.GetConnectionString("SqlServer"));
+            options.UseSqlServer(connectionString);
             //options.LogTo(Console.WriteLine);
         });
     }
@@ -62,7 +63,7 @@ public static class ServiceCollectionExtensions
         }).AddJwtBearer(options =>
         {
             var secretkey = Encoding.UTF8.GetBytes(jwtSettings.SecretKey);
-            var encryptKey = Encoding.UTF8.GetBytes(jwtSettings.EncryptKey);
+            var encryptKey = Convert.FromBase64String(jwtSettings.EncryptKey);
 
             var validationParameters = new TokenValidationParameters
             {

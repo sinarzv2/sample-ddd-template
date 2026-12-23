@@ -27,7 +27,7 @@ public class JwtService : IJwtService
         var encryptionkey = _siteSettings.JwtSettings.EncryptKey;
         var claims = await GetClaimsAsync(user);
         var signingCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey)), SecurityAlgorithms.HmacSha256Signature);
-        var encryptingCredentials = new EncryptingCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(encryptionkey)), SecurityAlgorithms.Aes128KW, SecurityAlgorithms.Aes128CbcHmacSha256);
+        var encryptingCredentials = new EncryptingCredentials(new SymmetricSecurityKey(Convert.FromBase64String(encryptionkey)), SecurityAlgorithms.Aes128KW, SecurityAlgorithms.Aes128CbcHmacSha256);
         var descriptor = new SecurityTokenDescriptor()
         {
             Audience = _siteSettings.JwtSettings.Audience,
@@ -51,7 +51,7 @@ public class JwtService : IJwtService
         var result = new FluentResult<ClaimsPrincipal>();
         var secretKey = Encoding.UTF8.GetBytes(_siteSettings.JwtSettings.SecretKey);
 
-        var encryptionkey = Encoding.UTF8.GetBytes(_siteSettings.JwtSettings.EncryptKey);
+        var encryptionkey = Convert.FromBase64String(_siteSettings.JwtSettings.EncryptKey);
 
         var tokenValidationParameters = new TokenValidationParameters
         {

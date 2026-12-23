@@ -1,42 +1,52 @@
-﻿using Common.Constant;
+using Common.Constant;
 using Domain.Aggregates.Identity;
-using Domain.SharedKernel.Enumerations;
+using Domain.Aggregates.Identity.ValueObjects;
 using Microsoft.AspNetCore.Identity;
 
 namespace Application.Common.DataInitializer;
 
-public class UserDataInitializer : IDataInitializer
+public sealed class UserDataInitializer
 {
-    public UserDataInitializer(UserManager<User> userManager)
+    private readonly UserManager<User> _users;
+
+    public UserDataInitializer(UserManager<User> users) => _users = users;
+
+    public static User CreateCandidate(string? username, string? password, string? email, string? phoneNumber,
+        int? gender, string? firstName, string? lastName, DateTime? birthDate)
     {
-        UserManager = userManager;
+        if (password is null || password.Length < 16 || password.Length > Password.MaxLength ||
+            password.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')) ||
+            !password.Any(char.IsUpper) || !password.Any(char.IsLower) || !password.Any(char.IsDigit) ||
+            password.Distinct().Count() < 10 || !Password.Create(password).IsSuccess)
+            throw new DataInitializationException(
+                "BootstrapAdmin:Password requires 16–20 characters, at least 10 distinct, with uppercase, lowercase and digits. Use only letters, digits, hyphens and underscores.");
+
+        var user = User.Create(username, password, email, phoneNumber, gender, firstName, lastName, birthDate);
+        if (!user.IsSuccess)
+            throw new DataInitializationException(
+                "Check BootstrapAdmin:Username, Email, PhoneNumber, Gender, FirstName, LastName and BirthDate against the account profile requirements.");
+
+        return user.Data;
     }
 
-    protected UserManager<User> UserManager { get; }
-    public void InitializeData()
+    public async Task InitializeDataAsync(User candidate, string password)
     {
-        var adminUser = UserManager.FindByNameAsync("Admin123").Result;
-        if (adminUser == null)
+        var existing = await _users.FindByNameAsync(candidate.UserName!);
+        if (existing is not null)
         {
-            var pass = "12345678";
-            var userResult = User.Create("Admin123", pass, "admin@admin.com", "09354831413", Gender.Male.Value, "Admin",
-                "Admin", new DateTime(1991, 5, 29));
-            if (!userResult.IsSuccess)
-                throw new Exception(string.Join(" | ", userResult.Errors.Select(d => d)));
+            if (string.Equals(existing.Email, candidate.Email, StringComparison.OrdinalIgnoreCase) &&
+                existing.IsActive && await _users.IsInRoleAsync(existing, ConstantRoles.Admin))
+                return;
 
-            var user = userResult.Data;
-
-            var result = UserManager.CreateAsync(user, pass).Result;
-            if (result.Succeeded)
-            {
-                var resultUserRole = UserManager.AddToRoleAsync(user, ConstantRoles.Admin).Result;
-                if (!resultUserRole.Succeeded)
-                    throw new Exception(string.Join(" | ", resultUserRole.Errors.Select(d => d.Description)));
-            }
-            else
-            {
-                throw new Exception(string.Join(" | ", result.Errors.Select(d => d.Description)));
-            }
+            throw new DataInitializationException(
+                "BootstrapAdmin:Username already belongs to an account that requires manual review. Choose a new username or review the existing account.");
         }
+
+        if (!(await _users.CreateAsync(candidate, password)).Succeeded)
+            throw new DataInitializationException(
+                "Identity rejected the admin account. Check BootstrapAdmin:Email and the configured Identity username and password policies.");
+
+        if (!(await _users.AddToRoleAsync(candidate, ConstantRoles.Admin)).Succeeded)
+            throw new DataInitializationException("Could not assign the Admin role.");
     }
 }

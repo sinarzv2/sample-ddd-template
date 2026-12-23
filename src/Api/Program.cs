@@ -1,20 +1,29 @@
 using Api.Common.Middlewares;
+using Api.Common.Startup;
 using Api.Extentions;
 using Application.AccountApplication.Validators;
 using Autofac.Extensions.DependencyInjection;
 using Common.Models;
 using FluentValidation;
 
+if (ProvisioningCommands.IsCommand(args))
+    return await ProvisioningCommands.RunAsync(args);
+
 var builder = WebApplication.CreateBuilder(args);
-
-
-var siteSettings = builder.Configuration.GetSection(nameof(SiteSettings)).Get<SiteSettings>();
+var siteSettings = StartupSettings.Read(builder.Configuration);
 
 builder.Host.UseCustomSerilog();
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
 
-builder.Services.Configure<SiteSettings>(builder.Configuration.GetSection(nameof(SiteSettings)));
+builder.Services.Configure<SiteSettings>(options =>
+{
+    options.JwtSettings = siteSettings.JwtSettings;
+    options.IdentitySettings = siteSettings.IdentitySettings;
+    options.RedisSettings = siteSettings.RedisSettings;
+    options.LoginUrl = siteSettings.LoginUrl;
+    options.UseTokenClaim = siteSettings.UseTokenClaim;
+});
 
 builder.Services.AddDbContext(builder.Configuration);
 
@@ -54,11 +63,9 @@ app.UseAuthorization();
 
 app.UseSwaggerAndUi();
 
-if (!app.Environment.IsEnvironment("Testing"))
-    app.IntializeDatabase();
-
 app.MapControllers();
 
-app.Run();
+await app.RunAsync();
+return 0;
 
 public partial class Program { }

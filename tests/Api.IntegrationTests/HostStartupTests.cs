@@ -25,19 +25,39 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     public HostStartupTests(TestingApiFactory factory) => _factory = factory;
 
     [Fact]
-    public void Starts_in_testing_without_a_database_connection_string()
+    public void Starts_in_production_without_connecting_to_the_database()
     {
-        Assert.Equal("Testing", _factory.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
-        var configuration = _factory.Services.GetRequiredService<IConfiguration>();
-        Assert.True(string.IsNullOrEmpty(configuration.GetConnectionString("SqlServer")));
+        using var production = new TestingApiFactory("Production");
+        Assert.Equal("Production", production.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
+        var configuration = production.Services.GetRequiredService<IConfiguration>();
+        Assert.False(string.IsNullOrWhiteSpace(configuration.GetConnectionString("SqlServer")));
 
-        using var scope = _factory.Services.CreateScope();
+        using var scope = production.Services.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database;
-        Assert.True(string.IsNullOrEmpty(database.GetConnectionString()));
+        Assert.Equal(configuration.GetConnectionString("SqlServer"), database.GetConnectionString());
 
         var jwtOptions = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
             .Get(JwtBearerDefaults.AuthenticationScheme);
-        Assert.True(jwtOptions.TokenValidationParameters.ValidIssuer == "integration-tests");
+        Assert.Equal("integration-tests", jwtOptions.TokenValidationParameters.ValidIssuer);
+        Assert.Equal(128, jwtOptions.TokenValidationParameters.TokenDecryptionKey.KeySize);
+    }
+
+    [Fact]
+    public void Startup_reports_missing_and_invalid_configuration_without_values()
+    {
+        const string invalidKey = "invalid-test-value";
+        using var production = new TestingApiFactory("Production", new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:SqlServer"] = "",
+            ["SiteSettings:JwtSettings:SecretKey"] = "",
+            ["SiteSettings:JwtSettings:EncryptKey"] = invalidKey
+        });
+
+        var error = Assert.Throws<OptionsValidationException>(() => _ = production.Services);
+        Assert.Contains("ConnectionStrings:SqlServer", error.Message);
+        Assert.Contains("SiteSettings:JwtSettings:SecretKey", error.Message);
+        Assert.Contains("SiteSettings:JwtSettings:EncryptKey", error.Message);
+        Assert.DoesNotContain(invalidKey, error.ToString());
     }
 
     [Fact]

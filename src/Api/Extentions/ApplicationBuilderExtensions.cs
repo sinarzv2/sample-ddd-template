@@ -1,23 +1,9 @@
-﻿using Application.Common.DataInitializer;
-using Infrastructure.Persistance;
-using Microsoft.EntityFrameworkCore;
-using Swashbuckle.AspNetCore.SwaggerUI;
+﻿using Swashbuckle.AspNetCore.SwaggerUI;
 
 namespace Api.Extentions;
 
 public static class ApplicationBuilderExtensions
 {
-    public static void IntializeDatabase(this IApplicationBuilder app)
-    {
-        using var scope = app.ApplicationServices.GetRequiredService<IServiceScopeFactory>().CreateScope();
-        var dbContext = scope.ServiceProvider.GetService<ApplicationDbContext>(); //Service locator
-
-        dbContext.Database.Migrate();
-
-        var dataInitializers = scope.ServiceProvider.GetServices<IDataInitializer>();
-        foreach (var dataInitializer in dataInitializers)
-            dataInitializer.InitializeData();
-    }
     public static void UseSwaggerAndUi(this IApplicationBuilder app)
     {
         app.UseSwagger(o =>
