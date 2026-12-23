@@ -3,6 +3,7 @@ using Application.AccountApplication.Commands;
 using Asp.Versioning;
 using Common.Constant;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -39,6 +40,7 @@ public class AccountController : BaseV1Controller
     }
 
     [HttpPost(ConstantRoute.Action)]
+    [Authorize]
     [SwaggerOperation("Change Password")]
     public async Task<IActionResult> ChangePassword(ChangePasswordCommand request, CancellationToken cancellationToken)
     {

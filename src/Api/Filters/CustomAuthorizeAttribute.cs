@@ -21,21 +21,19 @@ public class CustomAuthorizeAttribute : Attribute, IAsyncAuthorizationFilter
 
     public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
     {
-        var apiResult = new FluentResult();
         var identity = context.HttpContext.User.Identity;
-        var userId = identity?.GetUserId();
-        if (userId == null)
+        if (identity?.IsAuthenticated != true || !Guid.TryParse(identity.GetUserId(), out var userId))
         {
-            apiResult.AddError(Errors.YouAreNotLoggedIn);
-            context.Result = new JsonResult(apiResult) { StatusCode = StatusCodes.Status401Unauthorized };
+            context.Result = new ChallengeResult();
             return;
         }
 
+        var apiResult = new FluentResult();
         var siteSettings = context.HttpContext.RequestServices.GetRequiredService<IOptionsSnapshot<SiteSettings>>().Value;
         if (siteSettings.UseTokenClaim)
         {
-            var isPermitted = identity?.FindClaimByType(ConstantClaim.Permission)?.Any(d => d.Value == _permission);
-            if (isPermitted.HasValue && isPermitted.Value) return;
+            if (identity.FindClaimByType(ConstantClaim.Permission)?.Any(d => d.Value == _permission) == true)
+                return;
 
 
             apiResult.AddError(Errors.AuthorizationFaild);
@@ -48,7 +46,7 @@ public class CustomAuthorizeAttribute : Attribute, IAsyncAuthorizationFilter
             var permissionsResult = await mediator.Send(new GetClaimsByTypeQuery()
             {
                 Type = ConstantClaim.Permission,
-                UserId = Guid.Parse(userId)
+                UserId = userId
             });
             if (permissionsResult.IsSuccess)
             {

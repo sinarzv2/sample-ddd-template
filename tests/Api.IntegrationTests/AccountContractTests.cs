@@ -1,18 +1,27 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using Application.AccountApplication.Commands;
 using Application.AccountApplication.Dtos;
+using Common.Constant;
 using Common.Models;
+using Common.Resources.Messages;
+using Common.Utilities;
 using MediatR;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Xunit;
+using Assert = Xunit.Assert;
 
 namespace Api.IntegrationTests;
 
@@ -93,10 +102,10 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         });
 
         using var json = await ReadJson(response, HttpStatusCode.BadRequest);
-        AssertKeys(json.RootElement, "IsSuccess", "Successes", "Errors");
-        Assert.False(json.RootElement.GetProperty("IsSuccess").GetBoolean());
-        Assert.Empty(json.RootElement.GetProperty("Successes").EnumerateArray());
-        Assert.Equal(2, json.RootElement.GetProperty("Errors").GetArrayLength());
+        AssertKeys(json.RootElement, "isSuccess", "successes", "errors");
+        Assert.False(json.RootElement.GetProperty("isSuccess").GetBoolean());
+        Assert.Empty(json.RootElement.GetProperty("successes").EnumerateArray());
+        Assert.Equal(2, json.RootElement.GetProperty("errors").GetArrayLength());
     }
 
     [Theory]
@@ -111,6 +120,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             .ReturnsAsync(CommandResult(succeeds));
         using var host = WithMediator(mediator.Object);
         using var client = CreateClient(host);
+        client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Other.Permission");
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
         {
             currentPassword = Password, newPassword = NewPassword, confirmNewPassword = NewPassword
@@ -202,11 +212,148 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         mediator.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("ChangePassword", null)]
+    [InlineData("ChangePassword", "malformed")]
+    [InlineData("ChangePassword", "expired")]
+    [InlineData("Revoke", null)]
+    [InlineData("Revoke", "malformed")]
+    public async Task Protected_actions_challenge_missing_and_invalid_bearer_credentials(string action, string? credential)
+    {
+        using var production = new TestingApiFactory("Production");
+        using var client = CreateClient(production);
+        if (credential is not null)
+        {
+            var token = credential == "expired"
+                ? IssueToken(production, expired: true)
+                : "invalid-test-bearer";
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        var route = action == "Revoke" ? $"{AccountRoute}/Revoke/{Guid.NewGuid()}" : $"{AccountRoute}/{action}";
+        using var response = await client.PostAsync(route, null);
+
+        await AssertBearerChallenge(response);
+    }
+
+    [Fact]
+    public async Task Public_login_runs_normally_with_an_invalid_bearer()
+    {
+        using var production = new TestingApiFactory("Production");
+        using var client = CreateClient(production);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid-test-bearer");
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = UserName });
+        using var response = await client.PostAsync($"{AccountRoute}/Login", form);
+
+        await AssertError(response, HttpStatusCode.BadRequest);
+        Assert.Empty(response.Headers.WwwAuthenticate);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Revoke_challenges_a_bearer_with_a_malformed_user_id(bool useTokenClaim)
+    {
+        using var production = new TestingApiFactory("Production", new Dictionary<string, string?>
+        {
+            ["SiteSettings:UseTokenClaim"] = useTokenClaim.ToString()
+        });
+        using var client = CreateClient(production);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            IssueToken(production, "Account.Revoke", userId: "invalid-guid"));
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{Guid.NewGuid()}", null);
+
+        await AssertBearerChallenge(response);
+    }
+
+    [Theory]
+    [InlineData("Other.Permission", HttpStatusCode.Forbidden)]
+    [InlineData("Account.Revoke", HttpStatusCode.BadRequest)]
+    public async Task Production_revoke_returns_json_for_permission_and_route_errors(string permission, HttpStatusCode status)
+    {
+        using var production = new TestingApiFactory("Production");
+        using var client = CreateClient(production);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueToken(production, permission));
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/invalid-guid", null);
+
+        await AssertError(response, status);
+        Assert.Empty(response.Headers.WwwAuthenticate);
+    }
+
+    [Fact]
+    public async Task Production_change_password_returns_json_for_command_validation_errors()
+    {
+        using var production = new TestingApiFactory("Production");
+        using var client = CreateClient(production);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueToken(production));
+        using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
+        {
+            currentPassword = Password, newPassword = "Disposable2", confirmNewPassword = Password
+        });
+
+        await AssertError(response, HttpStatusCode.BadRequest, Validations.ConfirmPassword.CleanString());
+    }
+
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(SecurityTokenExpiredException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    public async Task Production_change_password_hides_exception_details(Type exceptionType)
+    {
+        using var production = new TestingApiFactory("Production");
+        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        var exception = (Exception)Activator.CreateInstance(exceptionType, "disposable exception detail")!;
+        mediator.Setup(m => m.Send(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(exception);
+        using var host = production.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            ReplaceMediator(services, mediator.Object)));
+        using var client = CreateClient(host);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueToken(host));
+        using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
+        {
+            currentPassword = Password, newPassword = NewPassword, confirmNewPassword = NewPassword
+        });
+
+        if (exceptionType == typeof(InvalidOperationException))
+            await AssertError(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError.CleanString());
+        else
+            await AssertBearerChallenge(response);
+        mediator.VerifyAll();
+    }
+
+    private static async Task AssertBearerChallenge(HttpResponseMessage response)
+    {
+        await AssertError(response, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn.CleanString());
+        var challenge = Assert.Single(response.Headers.WwwAuthenticate);
+        Assert.Equal("Bearer", challenge.Scheme);
+        Assert.Null(challenge.Parameter);
+    }
+
+    private static string IssueToken(WebApplicationFactory<Program> host, string? permission = null,
+        string? userId = null, bool expired = false)
+    {
+        var validation = host.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+            .Get(JwtBearerDefaults.AuthenticationScheme).TokenValidationParameters;
+        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, userId ?? Guid.NewGuid().ToString()) };
+        if (permission is not null)
+            claims.Add(new Claim(ConstantClaim.Permission, permission));
+
+        var now = DateTime.UtcNow;
+        var token = new JwtSecurityToken(validation.ValidIssuer, validation.ValidAudience, claims, now.AddMinutes(-5),
+            expired ? now.AddMinutes(-2) : now.AddMinutes(5),
+            new SigningCredentials(validation.IssuerSigningKey, SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    private static void ReplaceMediator(IServiceCollection services, IMediator mediator)
+    {
+        services.RemoveAll<IMediator>();
+        services.AddSingleton(mediator);
+    }
+
     private WebApplicationFactory<Program> WithMediator(IMediator mediator) =>
         _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.RemoveAll<IMediator>();
-            services.AddSingleton(mediator);
+            ReplaceMediator(services, mediator);
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = RevokeTestAuthenticationHandler.SchemeName;

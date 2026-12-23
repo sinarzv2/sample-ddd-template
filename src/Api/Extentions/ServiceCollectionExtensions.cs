@@ -19,7 +19,6 @@ using StackExchange.Redis;
 using Swashbuckle.AspNetCore.SwaggerGen;
 using System.Reflection;
 using System.Text;
-using System.Text.Json;
 using Application.Common.JwtServices;
 using Asp.Versioning;
 using Role = Domain.Aggregates.Identity.Role;
@@ -88,26 +87,20 @@ public static class ServiceCollectionExtensions
             options.RequireHttpsMetadata = false;
             options.SaveToken = true;
             options.TokenValidationParameters = validationParameters;
+            // Invalid bearer credentials leave public endpoints available to anonymous callers.
             options.Events = new JwtBearerEvents
             {
-                OnAuthenticationFailed = context =>
-                {
-                    context.Response.StatusCode = 401;
-                    context.Response.ContentType = "application/json";
-                    var apiResult = new FluentResult();
-                    apiResult.AddError(Errors.AuthenticationFailed);
-                    var result = JsonSerializer.Serialize(apiResult);
-                    return context.Response.WriteAsync(result);
-                },
                 OnChallenge = context =>
                 {
                     context.HandleResponse();
-                    context.Response.StatusCode = 401;
-                    context.Response.ContentType = "application/json";
+                    if (context.Response.HasStarted)
+                        return Task.CompletedTask;
+
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    context.Response.Headers.WWWAuthenticate = JwtBearerDefaults.AuthenticationScheme;
                     var apiResult = new FluentResult();
                     apiResult.AddError(Errors.YouAreNotLoggedIn);
-                    var result = JsonSerializer.Serialize(apiResult);
-                    return context.Response.WriteAsync(result);
+                    return context.Response.WriteAsJsonAsync(apiResult);
                 }
             };
         });
