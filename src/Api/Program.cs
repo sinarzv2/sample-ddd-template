@@ -54,8 +54,11 @@ app.UseAuthorization();
 
 app.UseSwaggerAndUi();
 
-app.IntializeDatabase();
+if (!app.Environment.IsEnvironment("Testing"))
+    app.IntializeDatabase();
 
 app.MapControllers();
 
 app.Run();
+
+public partial class Program { }

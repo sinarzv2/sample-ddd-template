@@ -1,0 +1,90 @@
+using Api.Extentions;
+using Application.AccountApplication.Commands;
+using Application.AccountApplication.Dtos;
+using Application.AccountApplication.EventHandlers;
+using Application.AccountApplication.Queries;
+using Application.UnitOfWork;
+using Common.Models;
+using Domain.Aggregates.Identity.Events;
+using Infrastructure.Persistance;
+using MediatR;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Api.IntegrationTests;
+
+public class HostStartupTests : IClassFixture<TestingApiFactory>
+{
+    private readonly TestingApiFactory _factory;
+
+    public HostStartupTests(TestingApiFactory factory) => _factory = factory;
+
+    [Fact]
+    public void Starts_in_testing_without_a_database_connection_string()
+    {
+        Assert.Equal("Testing", _factory.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
+        var configuration = _factory.Services.GetRequiredService<IConfiguration>();
+        Assert.True(string.IsNullOrEmpty(configuration.GetConnectionString("SqlServer")));
+
+        using var scope = _factory.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database;
+        Assert.True(string.IsNullOrEmpty(database.GetConnectionString()));
+
+        var jwtOptions = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+            .Get(JwtBearerDefaults.AuthenticationScheme);
+        Assert.True(jwtOptions.TokenValidationParameters.ValidIssuer == "integration-tests");
+    }
+
+    [Fact]
+    public void Scrutor_discovers_the_internal_unit_of_work_as_scoped()
+    {
+        var services = new ServiceCollection();
+        services.AddScrutor();
+
+        var registration = Assert.Single(services.Where(descriptor => descriptor.ServiceType == typeof(IUnitOfWork)));
+        var implementation = Assert.IsAssignableFrom<Type>(registration.ImplementationType);
+        Assert.Equal("Infrastructure.UnitOfWork.UnitOfWork", implementation.FullName);
+        Assert.True(implementation.IsNotPublic);
+        Assert.Equal(ServiceLifetime.Scoped, registration.Lifetime);
+    }
+
+    [Fact]
+    public void Resolves_unit_of_work_once_per_scope()
+    {
+        using var firstScope = _factory.Services.CreateScope();
+        using var secondScope = _factory.Services.CreateScope();
+
+        var unitOfWork = firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.Equal("Infrastructure.UnitOfWork.UnitOfWork", unitOfWork.GetType().FullName);
+        Assert.Same(unitOfWork, firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.NotSame(unitOfWork, secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.Single(firstScope.ServiceProvider.GetServices<IUnitOfWork>());
+    }
+
+    [Fact]
+    public void Resolves_account_handlers_from_the_real_container()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+
+        Assert.IsType<RegisterUserCommandHandler>(
+            services.GetRequiredService<IRequestHandler<RegisterUserCommand, FluentResult>>());
+        Assert.IsType<LoginCommandHandler>(
+            services.GetRequiredService<IRequestHandler<LoginCommand, FluentResult<TokenDto>>>());
+        Assert.IsType<ChangePasswordCommandHandler>(
+            services.GetRequiredService<IRequestHandler<ChangePasswordCommand, FluentResult>>());
+        Assert.IsType<RefreshTokenCommandHandler>(
+            services.GetRequiredService<IRequestHandler<RefreshTokenCommand, FluentResult<TokenDto>>>());
+        Assert.IsType<RevokeTokenCommandHandler>(
+            services.GetRequiredService<IRequestHandler<RevokeTokenCommand, FluentResult>>());
+        Assert.IsType<GetClaimsByTypeQueryHandler>(
+            services.GetRequiredService<IRequestHandler<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>());
+        Assert.Contains(services.GetServices<INotificationHandler<UserPasswordChangedEvent>>(),
+            handler => handler is UserPasswordChangedEventHandler);
+    }
+}
