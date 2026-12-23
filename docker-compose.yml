@@ -1,0 +1,95 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04
+    environment:
+      ACCEPT_EULA: "${ACCEPT_EULA:?Set ACCEPT_EULA=Y after accepting the SQL Server license}"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set a local SQL Server password}"
+    ports:
+      - "127.0.0.1:${SQLSERVER_PORT:-1433}:1433"
+    volumes:
+      - type: bind
+        source: "${SAMPLE_DATA_ROOT:-D:/Docker/SampleTemplate}/sqlserver"
+        target: /var/opt/mssql
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd
+          -S 127.0.0.1 -U sa -C -b -l 4 -Q 'SET NOCOUNT ON; SELECT 1' >/dev/null 2>&1
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 45s
+    stop_grace_period: 30s
+
+  redis:
+    image: redis:8.12.2-alpine3.23
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Set a local Redis password}"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        password_hash="$$(printf '%s' "$$REDIS_PASSWORD" | sha256sum)"
+        exec docker-entrypoint.sh redis-server - <<EOF
+        appendonly yes
+        user default on resetpass #$${password_hash%% *} ~* &* +@all
+        EOF
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - type: bind
+        source: "${SAMPLE_DATA_ROOT:-D:/Docker/SampleTemplate}/redis"
+        target: /data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - '[ "$$(REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --raw PING 2>/dev/null)" = PONG ]'
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.27
+    profiles: [logging]
+    environment:
+      ELASTIC_PASSWORD: "${ELASTIC_PASSWORD:-}"
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.autoconfiguration.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    # Compose interpolates inactive profiles too, so require this password at startup.
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        : "$${ELASTIC_PASSWORD:?Set ELASTIC_PASSWORD to start the logging profile}"
+        exec /bin/tini -- /usr/local/bin/docker-entrypoint.sh eswrapper
+    ports:
+      - "127.0.0.1:${ELASTICSEARCH_PORT:-9200}:9200"
+    volumes:
+      - type: bind
+        source: "${SAMPLE_DATA_ROOT:-D:/Docker/SampleTemplate}/elasticsearch"
+        target: /usr/share/elasticsearch/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          { printf 'Authorization: Basic '; printf '%s' "elastic:$$ELASTIC_PASSWORD" | base64 -w0; printf '\n'; } |
+          curl --fail --silent --max-time 6 --header @-
+          'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' |
+          grep -q '"timed_out":false'
+      interval: 10s
+      timeout: 8s
+      retries: 18
+      start_period: 60s
+    stop_grace_period: 30s
