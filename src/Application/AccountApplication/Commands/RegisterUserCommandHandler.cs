@@ -1,5 +1,6 @@
 ﻿using Common.Constant;
 using Common.Models;
+using Application.UnitOfWork;
 using Domain.Aggregates.Identity;
 using Domain.SeedWork;
 using Microsoft.AspNetCore.Identity;
@@ -9,10 +10,12 @@ namespace Application.AccountApplication.Commands;
 public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand>
 {
     private readonly UserManager<User> _userManager;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public RegisterUserCommandHandler(UserManager<User> userManager)
+    public RegisterUserCommandHandler(UserManager<User> userManager, IUnitOfWork unitOfWork)
     {
         _userManager = userManager;
+        _unitOfWork = unitOfWork;
     }
 
     public async Task<FluentResult> Handle(RegisterUserCommand request, CancellationToken cancellationToken)
@@ -27,21 +30,15 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand>
             return result;
         }
 
-        var user = userResult.Data;
-        var identityResult = await _userManager.CreateAsync(user, request.Password!);
-        if (!identityResult.Succeeded)
+        return await _unitOfWork.ExecuteInTransactionAsync(async () =>
         {
-            var allError = identityResult.Errors.Select(d => d.Description);
-            result.AddErrors(allError);
+            var user = userResult.Data;
+            var identityResult = await _userManager.CreateAsync(user, request.Password!);
+            if (identityResult.Succeeded)
+                identityResult = await _userManager.AddToRoleAsync(user, ConstantRoles.User);
+
+            result.AddErrors(identityResult.Errors.Select(error => error.Description));
             return result;
-        }
-        var resultUserRole = await _userManager.AddToRoleAsync(user, ConstantRoles.User);
-        if (!resultUserRole.Succeeded)
-        {
-            var allError = resultUserRole.Errors.Select(d => d.Description);
-            result.AddErrors(allError);
-            return result;
-        }
-        return result;
+        }, cancellationToken);
     }
 }

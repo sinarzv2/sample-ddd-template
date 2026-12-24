@@ -1,5 +1,4 @@
 ﻿using Common.Models;
-using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SeedWork;
 using Domain.SharedKernel.ValueObjects;
@@ -83,26 +82,6 @@ public sealed class User : IdentityUser<Guid>, IAggregateRoot
     public BirthDate BirthDate { get; init; } = BirthDate.Default;
     public bool IsActive { get; init; }
     public RefreshToken RefreshToken { get; private set; } = RefreshToken.Create().Data;
-
-    public FluentResult ChangePassword(string newPassword,string hashPassword)
-    {
-        var result = new FluentResult();
-
-        var newPasswordResult = Password.Create(newPassword);
-
-        if (newPasswordResult.Errors.Any())
-        {
-            result.AddErrors(newPasswordResult.Errors);
-
-            return result;
-        }
-
-        PasswordHash = hashPassword;
-
-        _domainEvents.Add(new UserPasswordChangedEvent(FullName, Email));
-
-        return result;
-    }
 
     public void ClearDomainEvents()
     {

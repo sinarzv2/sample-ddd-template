@@ -1,7 +1,9 @@
 ﻿using Application.UnitOfWork;
+using Common.Models;
 using Domain.IRepository;
 using Infrastructure.Persistance;
 using Infrastructure.Repository;
+using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.UnitOfWork;
 
@@ -26,6 +28,32 @@ internal class UnitOfWork : IUnitOfWork
     public async Task CommitChangesAsync(CancellationToken cancellationToken = default)
     {
         await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<FluentResult> ExecuteInTransactionAsync(
+        Func<Task<FluentResult>> operation, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        var committed = false;
+        try
+        {
+            var result = await operation();
+            if (result.IsSuccess)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                committed = true;
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (!committed)
+            {
+                // Identity may already have saved changes inside the transaction.
+                _context.ChangeTracker.Clear();
+            }
+        }
     }
 
     public void Dispose()

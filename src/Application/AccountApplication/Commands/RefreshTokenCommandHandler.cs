@@ -1,6 +1,5 @@
 ﻿using Application.AccountApplication.Dtos;
 using Application.Common.JwtServices;
-using Application.UnitOfWork;
 using Common.Models;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
@@ -9,17 +8,15 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Application.AccountApplication.Commands;
 
-public class RefreshTokenCommandHandler: ICommandHandler<RefreshTokenCommand,TokenDto>
+public class RefreshTokenCommandHandler : ICommandHandler<RefreshTokenCommand, TokenDto>
 {
     private readonly IJwtService _jwtService;
-    private readonly IUnitOfWork _unitOfWork;
     private readonly UserManager<User> _userManager;
 
-    public RefreshTokenCommandHandler(IJwtService jwtService, UserManager<User> userManager, IUnitOfWork unitOfWork)
+    public RefreshTokenCommandHandler(IJwtService jwtService, UserManager<User> userManager)
     {
         _jwtService = jwtService;
         _userManager = userManager;
-        _unitOfWork = unitOfWork;
     }
 
     public async Task<FluentResult<TokenDto>> Handle(RefreshTokenCommand request, CancellationToken cancellationToken)
@@ -32,8 +29,8 @@ public class RefreshTokenCommandHandler: ICommandHandler<RefreshTokenCommand,Tok
             return result;
         }
         var user = await _userManager.FindByNameAsync(principal.Data.Identity?.Name!);
-        if (user is null || user.RefreshToken.Token != request.RefreshToken ||
-            user.RefreshToken.ExpiryTime <= DateTime.Now)
+        if (user is null || !user.IsActive || user.RefreshToken.Token != request.RefreshToken ||
+            user.RefreshToken.ExpiryTime <= DateTime.Now || await _userManager.IsLockedOutAsync(user))
         {
             result.AddError(Errors.InvalidRefreshToken);
             return result;
@@ -45,9 +42,15 @@ public class RefreshTokenCommandHandler: ICommandHandler<RefreshTokenCommand,Tok
             result.AddErrors(refreshTokenResult.Errors);
             return result;
         }
-           
+
+        var update = await _userManager.UpdateAsync(user);
+        if (!update.Succeeded)
+        {
+            result.AddError(Errors.InvalidRefreshToken);
+            return result;
+        }
+
         tokenModel.RefreshToken = user.RefreshToken.Token;
-        await _unitOfWork.CommitChangesAsync(cancellationToken);
         result.SetData(tokenModel);
         return result;
     }

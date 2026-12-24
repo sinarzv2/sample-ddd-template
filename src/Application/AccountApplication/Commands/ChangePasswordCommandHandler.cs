@@ -1,9 +1,10 @@
-﻿using Application.UnitOfWork;
-using Common.Models;
+﻿using Common.Models;
 using Common.Resources.Messages;
 using Common.Utilities;
 using Domain.Aggregates.Identity;
+using Domain.Aggregates.Identity.Events;
 using Domain.SeedWork;
+using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 
@@ -13,13 +14,13 @@ public class ChangePasswordCommandHandler : ICommandHandler<ChangePasswordComman
 {
     private readonly UserManager<User> _userManager;
     private readonly IHttpContextAccessor _httpContextAccessor;
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly IPublisher _publisher;
 
-    public ChangePasswordCommandHandler(UserManager<User> userManager, IHttpContextAccessor httpContextAccessor, IUnitOfWork unitOfWork)
+    public ChangePasswordCommandHandler(UserManager<User> userManager, IHttpContextAccessor httpContextAccessor, IPublisher publisher)
     {
         _userManager = userManager;
         _httpContextAccessor = httpContextAccessor;
-        _unitOfWork = unitOfWork;
+        _publisher = publisher;
     }
 
     public async Task<FluentResult> Handle(ChangePasswordCommand request, CancellationToken cancellationToken)
@@ -32,28 +33,25 @@ public class ChangePasswordCommandHandler : ICommandHandler<ChangePasswordComman
             return result;
         }
 
-      
         var user = await _userManager.FindByIdAsync(userId);
         if (user == null)
         {
             result.AddError(Errors.UserNotFound);
             return result;
         }
-        var checkPasswoord = await _userManager.CheckPasswordAsync(user, request.CurrentPassword!);
-        if (!checkPasswoord)
+        cancellationToken.ThrowIfCancellationRequested();
+        var change = await _userManager.ChangePasswordAsync(user, request.CurrentPassword!, request.NewPassword!);
+        if (!change.Succeeded)
         {
-            result.AddError(Errors.InvalidCurrentPassword);
+            var passwordMismatch = _userManager.ErrorDescriber.PasswordMismatch().Code;
+            result.AddErrors(change.Errors.Select(error => error.Code == passwordMismatch
+                ? Errors.InvalidCurrentPassword
+                : error.Description));
             return result;
         }
 
-        var passHash = _userManager.PasswordHasher.HashPassword(user, request.NewPassword!);
-        var changePasswordResult = user.ChangePassword(request.NewPassword!, passHash);
-        if (!changePasswordResult.IsSuccess)
-        {
-            result.AddErrors(changePasswordResult.Errors);
-            return result;
-        }
-        await _unitOfWork.CommitChangesAsync(cancellationToken);
+        // Identity has persisted the password hash and security stamp.
+        await _publisher.Publish(new UserPasswordChangedEvent(user.FullName, user.Email), CancellationToken.None);
         return result;
     }
 }

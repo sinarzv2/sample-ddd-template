@@ -33,16 +33,7 @@ public class RegisterUserValidator : AbstractValidator<RegisterUserCommand>
             .WithName(DataDictionary.Username);
 
         RuleFor(u => u.Password)
-            .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
-            .MinimumLength(Password.MinLength)
-            .WithMessage(ConstantValidation.MinLength)
-            .MaximumLength(Password.MaxLength)
-            .WithMessage(ConstantValidation.MaxLength)
-            .Matches(new Regex(Password.RegularExpression))
-            .WithMessage(ConstantValidation.RegularExpression)
-            .Must(d => d.Any(char.IsDigit))
-            .WithMessage(ConstantValidation.ContainNumber)
+            .ValidPassword()
             .WithName(DataDictionary.Password);
 
         RuleFor(u => u.ConfirmPassword)
