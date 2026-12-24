@@ -4,31 +4,52 @@ The API validates its configuration before accepting requests. Web startup leave
 
 ## Local development
 
-Run these commands from the repository root in PowerShell 7. Start Docker Desktop in Linux container mode on an x64 Windows host. Compose runs SQL Server Developer and Redis. The API runs on Windows. The `logging` profile adds one Elasticsearch node.
+Run these commands from the repository root in PowerShell 7 on x64 Windows. Start Docker Desktop in Linux container mode with the **WSL 2** backend. Compose runs SQL Server Developer and Redis. The API runs on Windows. The `logging` profile adds one Elasticsearch node.
 
 The images are pinned to SQL Server 2025 CU11 GDR1 on Ubuntu 24.04, Redis 8.12.2 on Alpine 3.23, and Elasticsearch 8.19.27. The existing Serilog sink uses Elasticsearch.Net 7.17.5 and supports Elasticsearch 8. [Microsoft image tags](https://mcr.microsoft.com/v2/mssql/server/tags/list) · [Redis image tags](https://hub.docker.com/_/redis) · [Elastic Docker image](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docker.html) · [Serilog sink compatibility](https://github.com/serilog-contrib/serilog-sinks-elasticsearch)
 
 ### Prepare storage and credentials
+
+The host storage root is `D:/Docker/SampleTemplate`. Redis and Elasticsearch bind directly to Windows folders. SQL Server binds to an ext4 directory inside a dedicated WSL 2 distribution whose virtual disk lives under that same host root. This gives SQL Server the filesystem operations it needs and keeps its persistent files on drive D. [SQL Server on Linux requirements](https://learn.microsoft.com/en-us/sql/linux/sql-server-linux-setup?view=sql-server-ver17) · [Docker Desktop WSL 2 filesystem guidance](https://docs.docker.com/desktop/features/wsl/best-practices/)
 
 ```powershell
 docker info --format '{{.OSType}} {{.Architecture}}'
 docker compose version
 if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env -ErrorAction Stop }
 $dataRoot = 'D:/Docker/SampleTemplate'
-'sqlserver', 'redis', 'elasticsearch' | ForEach-Object {
+'redis', 'elasticsearch' | ForEach-Object {
     New-Item -ItemType Directory -Force -Path (Join-Path $dataRoot $_) | Out-Null
 }
 ```
 
+For a fresh setup, download an x86_64 Alpine **Mini root filesystem** archive and import it into a new `wsl` directory under the storage root. Set `$rootfs` to the downloaded archive. If `SampleTemplate` is already registered, confirm that its `ext4.vhdx` is under this storage root and reuse it. [Alpine downloads](https://alpinelinux.org/downloads/) · [Microsoft WSL import commands](https://learn.microsoft.com/en-us/windows/wsl/basic-commands#import-a-distribution)
+
+```powershell
+$rootfs = 'C:/path/to/alpine-minirootfs-x86_64.tar.gz'
+wsl --import SampleTemplate "$dataRoot/wsl" $rootfs --version 2
+if ($LASTEXITCODE -ne 0) { throw 'WSL import failed' }
+if (-not (Test-Path -LiteralPath "$dataRoot/wsl/ext4.vhdx" -PathType Leaf)) {
+    throw 'The SampleTemplate VHDX was not found on drive D'
+}
+```
+
+Enable integration for `SampleTemplate` in Docker Desktop **Settings → WSL integration** (under **Resources** in some versions). Apply the change before starting Compose. Docker Desktop may restart its engine when applying this setting. Create the SQL Server directory with write access for UID and GID `10001`.
+
+```powershell
+wsl -d SampleTemplate -u root --exec install -d -m 770 -o 10001 -g 10001 /srv/sampletemplate/sqlserver
+if ($LASTEXITCODE -ne 0) { throw 'SQL Server storage preparation failed' }
+wsl -d SampleTemplate --exec cat /proc/mounts | Select-String ' / ext4 '
+```
+
 In `.env`, set `ACCEPT_EULA=Y` after reviewing and accepting the SQL Server license. Developer edition is for development and testing. Supply separate, strong local values for `MSSQL_SA_PASSWORD` and `REDIS_PASSWORD`. SQL Server requires at least eight characters with characters from at least three of uppercase, lowercase, digits and symbols. Single-quote passwords in `.env` to preserve literal characters such as `$`. Use a long random alphanumeric Redis password so it can also be used in the API's comma-delimited connection setting. Supply `ELASTIC_PASSWORD` only if you plan to use the logging profile. Keep the file private and out of Git. Use only `config --quiet` to validate configuration with real credentials. Print selected inspect fields rather than the container environment. [SQL Server container quickstart and license](https://learn.microsoft.com/en-us/sql/linux/install-upgrade/quickstart-install-docker?view=sql-server-linux-ver17)
 
-| Default Windows source | Container destination |
-| --- | --- |
-| `D:/Docker/SampleTemplate/sqlserver` | `/var/opt/mssql` |
-| `D:/Docker/SampleTemplate/redis` | `/data` |
-| `D:/Docker/SampleTemplate/elasticsearch` | `/usr/share/elasticsearch/data` |
+| Service | Default bind source | Container destination |
+| --- | --- | --- |
+| SQL Server | `\\wsl.localhost\SampleTemplate\srv\sampletemplate\sqlserver` inside `D:/Docker/SampleTemplate/wsl/ext4.vhdx` | `/var/opt/mssql` |
+| Redis | `D:/Docker/SampleTemplate/redis` | `/data` |
+| Elasticsearch (`logging` profile) | `D:/Docker/SampleTemplate/elasticsearch` | `/usr/share/elasticsearch/data` |
 
-Set `SAMPLE_DATA_ROOT` to an absolute path for CI or disposable tests, using forward slashes on Windows. Create the same subdirectories under that root on the Docker daemon's host. For isolation, use a unique project name with `docker compose -p <project>`, an empty test root, and unused `SQLSERVER_PORT`, `REDIS_PORT` and `ELASTICSEARCH_PORT` values. Apply the same overrides to every command for that project. The default published ports are 1433, 6379 and 9200, all on `127.0.0.1`.
+`SAMPLE_DATA_ROOT` selects the parent of the Redis and Elasticsearch directories. `SQLSERVER_DATA_DIR` independently selects the SQL Server directory. From Windows use a single-quoted WSL UNC path with backslashes in `.env`. From Linux use an absolute path on ext4 or XFS visible to the daemon. For disposable tests, create fresh sources for both settings, use a unique `docker compose -p <project>` name and assign unused `SQLSERVER_PORT`, `REDIS_PORT` and `ELASTICSEARCH_PORT` values. Apply the same overrides to every command for that project. The default published ports are 1433, 6379 and 9200, all on `127.0.0.1`.
 
 ### Start and check the dependencies
 
@@ -48,23 +69,29 @@ docker compose --profile logging up -d --wait --wait-timeout 240
 docker compose --profile logging ps
 ```
 
-If a mount fails, confirm that the selected Docker context points to Docker Desktop, that the drive is online and available to Docker Desktop, and that each source exists. With WSL 2, check that Docker Desktop can access the Windows path. With the Hyper-V backend, grant access to the folder under Docker Desktop **Settings → Resources → File sharing** if required. The source must allow writes by the container's service user. The pinned SQL Server image runs as UID and GID 10001. Elasticsearch uses UID 1000 with group 0. The official Redis entrypoint prepares ownership for its `redis` user before dropping privileges. Check Windows ACLs on the specific folders, or Linux ownership and mode if using a Linux test root. Keep existing data directories intact when investigating permission errors. [Docker Desktop WSL 2](https://docs.docker.com/desktop/features/wsl) · [SQL Server bind-mount permissions](https://learn.microsoft.com/en-us/sql/linux/containers/security?view=sql-server-linux-ver17) · [Redis image](https://hub.docker.com/_/redis)
+If a mount fails, check the selected Docker context, drive D, and the bind source paths. An error mentioning a missing `distro-services` socket calls for enabling WSL integration for `SampleTemplate`. For SQL Server permission errors, check the WSL directory's Linux ownership and mode. For Redis and Elasticsearch permission errors, check the Windows ACLs on their respective folders. If Elasticsearch reports a low `vm.max_map_count`, follow Elastic's instructions for the active Docker Desktop backend. [Docker Desktop WSL 2](https://docs.docker.com/desktop/features/wsl) · [SQL Server bind-mount permissions](https://learn.microsoft.com/en-us/sql/linux/containers/security?view=sql-server-linux-ver17) · [Elastic Docker host requirements](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docker.html)
 
 ```powershell
-Test-Path 'D:/Docker/SampleTemplate/sqlserver' -PathType Container
+Test-Path -LiteralPath 'D:/Docker/SampleTemplate/wsl/ext4.vhdx' -PathType Leaf
+Test-Path -LiteralPath '\\wsl.localhost\SampleTemplate\srv\sampletemplate\sqlserver' -PathType Container
 $id = docker compose ps --all --quiet sqlserver
 if ($id) {
     docker inspect --format '{{range .Mounts}}{{println .Type .Source .Destination .RW}}{{end}}' $id
     docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' $id
 }
 docker compose logs --tail 40 sqlserver
+docker compose exec -T sqlserver df -T /var/opt/mssql
 ```
 
-Repeat with `redis` or `elasticsearch` as needed, using `--profile logging` for Elasticsearch. Check for `bind source path does not exist`, `Mounts denied`, or permission errors such as `EACCES` and `AccessDeniedException`. Docker Desktop may represent the source as a Linux path under `/run/desktop/mnt/host/`. Each data mount should be a writable `bind` from the intended Windows directory. If Elasticsearch reports a low `vm.max_map_count`, apply Elastic's Docker Desktop instructions for the active backend. Compose requires the source folders to exist and uses no named volumes. [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) · [Elastic Docker host requirements](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docker.html)
+`df` should report `ext4` for the default SQL Server mount. Compose requires the source directories to exist. Redis and Elasticsearch should each have a writable bind from the intended Windows directory. Docker Desktop may display those Windows sources under `/run/desktop/mnt/host/`. [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
 
-If SQL Server exits with an `AppLoader.exe` fatal error before it opens port 1433, check the mapped `sqlserver/log` directory. On the tested Docker Desktop WSL 2 engine, the Windows bind mounted as `9p`. SQL Server tried to open a temporary file with `O_TMPFILE` under `/var/opt/mssql/.system/system` and the filesystem returned `EOPNOTSUPP` (errno 95). Running as root reproduced the failure. Compose settings and Windows ACL changes cannot add that filesystem operation. Microsoft lists ext4 and XFS for Linux SQL Server database storage. [SQL Server on Linux requirements](https://learn.microsoft.com/en-us/sql/linux/sql-server-linux-setup?view=sql-server-ver17) · [SQL Server container troubleshooting](https://learn.microsoft.com/en-us/sql/linux/containers/troubleshoot)
+The original whole-directory Windows bind reached `AppLoader.exe` and failed before authentication was available. In the Phase A trace, the Windows bind was `9p` and returned `EOPNOTSUPP` (errno 95) for `O_TMPFILE` under `/var/opt/mssql/.system/system`, including when run as root. A separate test with Windows binds for `data`, `log`, and `secrets` got past AppLoader and failed when SQL Server tried to create `tempdb.mdf` (OS error 31, SQL errors 17053 and 1802). The single ext4 bind keeps the engine state and SQL files together. [SQL Server container troubleshooting](https://learn.microsoft.com/en-us/sql/linux/containers/troubleshoot)
 
-The same image passed startup and data recreation checks with a native Linux bind source. For an isolated comparison, set `SAMPLE_DATA_ROOT` explicitly to a fresh directory on a native Linux filesystem visible to the daemon, such as a directory in a Docker-integrated WSL distribution. Run Compose from that distribution and keep the API on Windows. The Windows default remains `D:/Docker/SampleTemplate`. Changing the root selects a different set of data files. [Docker Desktop WSL 2 filesystem guidance](https://docs.docker.com/desktop/features/wsl/best-practices/)
+An existing `D:/Docker/SampleTemplate/sqlserver` directory stays in place. The ext4 directory starts a fresh SQL Server instance. To carry over an existing database, restore a SQL Server backup from a working instance into the new server. Before changing the source path, confirm which database files each path contains. Preserve the WSL distro and its VHDX along with your database backups. [SQL Server backup and restore](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/restore-a-database-backup-using-ssms)
+
+### Phase A storage verification
+
+Docker Desktop 4.103.0 with WSL 2 and Compose 5.8.1 was tested with a disposable project, a separate VHDX on drive D, fresh Windows bind directories, and loopback ports 31435, 36379 and 39200. Compose validated for both profiles. The default services started with `ELASTIC_PASSWORD` empty. Authenticated SQL `SELECT 1` returned `1`, Redis returned `PONG` with AOF enabled, and authenticated Elasticsearch cluster health reached green. The Windows API applied both EF Core migrations. Two `--bootstrap` runs left one `Admin` role and one `User` role. After all three containers were recreated, SQL retained its migrations, roles and test row, Redis retained its test key, and Elasticsearch retained its document and reached yellow health.
 
 ### Configure and run the Windows API
 

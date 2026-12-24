@@ -9,7 +9,8 @@ services:
       - "127.0.0.1:${SQLSERVER_PORT:-1433}:1433"
     volumes:
       - type: bind
-        source: "${SAMPLE_DATA_ROOT:-D:/Docker/SampleTemplate}/sqlserver"
+        # Docker Desktop resolves this UNC path to the integrated distro's ext4 filesystem.
+        source: '${SQLSERVER_DATA_DIR:-\\wsl.localhost\SampleTemplate\srv\sampletemplate\sqlserver}'
         target: /var/opt/mssql
         bind:
           create_host_path: false
