@@ -19,11 +19,11 @@ class DiscountCouponConfig : IEntityTypeConfiguration<DiscountCoupon>
         builder
             .Property(p => p.ValidDateFrom)
             .IsRequired()
-            .HasConversion(p => p.Value, p => ValidDateFrom.Create(p).Data);
+            .HasConversion(p => p.Value!.Value, p => ValidDateFrom.Restore(p));
 
         builder
             .Property(p => p.ValidDateTo)
             .IsRequired()
-            .HasConversion(p => p.Value, p => ValidDateTo.Create(p).Data);
+            .HasConversion(p => p.Value!.Value, p => ValidDateTo.Restore(p));
     }
 }

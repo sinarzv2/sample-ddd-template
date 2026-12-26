@@ -8,7 +8,7 @@ namespace Domain.Aggregates.DiscountCoupons.ValueObjects;
 public class ValidDateTo : Date
 {
     public static ValidDateTo Default = new(DateTime.MaxValue);
-    public static FluentResult<ValidDateTo> Create(DateTime? value)
+    public static FluentResult<ValidDateTo> Create(DateTime? value, DateTime? businessDate = null)
     {
         var result = new FluentResult<ValidDateTo>();
 
@@ -21,7 +21,7 @@ public class ValidDateTo : Date
             return result;
         }
 
-        if (value.Value.Date < DateTime.Now.Date)
+        if (value.Value.Date < (businessDate ?? DateTime.Today).Date)
         {
             var errorMessage = string.Format(Validations.GreaterThanOrEqualTo_FieldValue, DataDictionary.ValidDateTo, DataDictionary.CurrentDate);
 
@@ -30,7 +30,7 @@ public class ValidDateTo : Date
             return result;
         }
 
-        var returnValue = new ValidDateTo(value: value);
+        var returnValue = new ValidDateTo(value.Value);
 
         result.SetData(returnValue);
 
@@ -39,7 +39,9 @@ public class ValidDateTo : Date
 
 
 
-    private ValidDateTo(DateTime? value) : base(value)
+    public static ValidDateTo Restore(DateTime value) => new(value);
+
+    private ValidDateTo(DateTime value) : base(value)
     {
     }
 

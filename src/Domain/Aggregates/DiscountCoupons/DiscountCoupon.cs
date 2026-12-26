@@ -8,7 +8,8 @@ namespace Domain.Aggregates.DiscountCoupons;
 
 public class DiscountCoupon : AggregateRoot
 {
-    public static FluentResult<DiscountCoupon> Create(int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo)
+    public static FluentResult<DiscountCoupon> Create(
+        int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo, DateTime? businessDate = null)
     {
         var result = new FluentResult<DiscountCoupon>();
 
@@ -16,11 +17,12 @@ public class DiscountCoupon : AggregateRoot
 
         result.AddErrors(discountPercentResult.Errors);
 
-        var validDateFromResult = ValidDateFrom.Create(value: validDateFrom);
+        var today = businessDate ?? DateTime.Today;
+        var validDateFromResult = ValidDateFrom.Create(validDateFrom, today);
 
         result.AddErrors(validDateFromResult.Errors);
 
-        var validDateToResult = ValidDateTo.Create(value: validDateTo);
+        var validDateToResult = ValidDateTo.Create(validDateTo, today);
 
         result.AddErrors(validDateToResult.Errors);
 
@@ -68,9 +70,9 @@ public class DiscountCoupon : AggregateRoot
 
 
     public FluentResult Update
-        (int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo)
+        (int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo, DateTime? businessDate = null)
     {
-        var result = Create(discountPercent, validDateFrom, validDateTo);
+        var result = Create(discountPercent, validDateFrom, validDateTo, businessDate);
 
         if (result.Errors.Any())
         {

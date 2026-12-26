@@ -1,4 +1,4 @@
-﻿using Common.Resources;
+using Common.Resources;
 using Common.Resources.Messages;
 using Common.Utilities;
 using Domain.Aggregates.DiscountCoupons.ValueObjects;
@@ -7,10 +7,12 @@ namespace Domain.Test.Aggregates.DiscountCoupons.ValueObjects;
 
 public class ValidDateFromTest
 {
+    private static readonly DateTime BusinessDate = new(2040, 6, 15, 13, 30, 0);
+
     [Fact]
     public void Create_SendNullValue_resultIsNotSuccess()
     {
-        var result = ValidDateFrom.Create(null);
+        var result = ValidDateFrom.Create(null, businessDate: BusinessDate);
 
         Assert.False(result.IsSuccess);
 
@@ -24,7 +26,7 @@ public class ValidDateFromTest
     [Fact]
     public void Create_SendLessThanCurrentDate_resultIsNotSuccess()
     {
-        var result = ValidDateFrom.Create(DateTime.Now.AddDays(-1));
+        var result = ValidDateFrom.Create(BusinessDate.AddDays(-1), businessDate: BusinessDate);
 
         Assert.False(result.IsSuccess);
 
@@ -38,18 +40,18 @@ public class ValidDateFromTest
     [Fact]
     public void Create_SendCorrectDate_resultIsSuccess()
     {
-        var result = ValidDateFrom.Create(DateTime.Now);
+        var result = ValidDateFrom.Create(BusinessDate, businessDate: BusinessDate);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(DateTime.Now.Date, result.Data.Value);
+        Assert.Equal(BusinessDate.Date, result.Data.Value);
     }
 
     [Fact]
     public void Create_SendMoreThanCurrentDate_resultIsSuccess()
     {
-        var result = ValidDateFrom.Create(DateTime.Now.AddDays(1));
+        var result = ValidDateFrom.Create(BusinessDate.AddDays(1), businessDate: BusinessDate);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(DateTime.Now.AddDays(1).Date, result.Data.Value);
+        Assert.Equal(BusinessDate.AddDays(1).Date, result.Data.Value);
     }
 }
