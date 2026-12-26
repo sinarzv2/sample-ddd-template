@@ -1,4 +1,5 @@
-﻿using Common.Resources;
+using Common.Models;
+using Common.Resources;
 using Common.Resources.Messages;
 using Common.Utilities;
 using Domain.Aggregates.Identity;
@@ -17,42 +18,15 @@ public class UserTest
             (username: null, password: null, emailAddress: null,
              gender: null, firstName: null, lastName: null, phoneNumber: null, birthDate: null);
 
-        Assert.False(result.IsSuccess);
-
-        var errorMessage = string.Format(Validations.Required, DataDictionary.Username);
-
-        Assert.Equal(errorMessage, result.Errors[0]);
-    
-        errorMessage = string.Format(Validations.Required, DataDictionary.Password);
-
-        Assert.Equal(errorMessage, result.Errors[1]);
-       
-        errorMessage = string.Format(Validations.Required, DataDictionary.EmailAddress);
-
-        Assert.Equal(errorMessage, result.Errors[2]);
-       
-        errorMessage = string.Format(Validations.Required, DataDictionary.PhoneNumber);
-
-        Assert.Equal(errorMessage, result.Errors[3]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.Birthdate);
-
-        Assert.Equal(errorMessage, result.Errors[4]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.Gender);
-
-        Assert.Equal(errorMessage, result.Errors[5]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.FirstName);
-
-        Assert.Equal(errorMessage, result.Errors[6]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.LastName);
-
-        Assert.Equal(errorMessage, result.Errors[7]);
-      
-        Assert.Empty(result.Successes);
-        Assert.Equal(8, result.Errors.Count);
+        AssertValidationErrors(result,
+            string.Format(Validations.Required, DataDictionary.Username),
+            string.Format(Validations.Required, DataDictionary.Password),
+            string.Format(Validations.Required, DataDictionary.EmailAddress),
+            string.Format(Validations.Required, DataDictionary.PhoneNumber),
+            string.Format(Validations.Required, DataDictionary.Birthdate),
+            string.Format(Validations.Required, DataDictionary.Gender),
+            string.Format(Validations.Required, DataDictionary.FirstName),
+            string.Format(Validations.Required, DataDictionary.LastName));
     }
 
     [Fact]
@@ -62,43 +36,15 @@ public class UserTest
             (username: string.Empty, password: string.Empty, emailAddress: string.Empty,
              gender: 10, firstName: string.Empty, lastName: string.Empty, phoneNumber:string.Empty, birthDate: DateTime.MaxValue);
 
-    
-        Assert.False(result.IsSuccess);
-   
-        var errorMessage = string.Format(Validations.Required, DataDictionary.Username);
-
-        Assert.Equal(errorMessage, result.Errors[0]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.Password);
-
-        Assert.Equal(errorMessage, result.Errors[1]);
-  
-        errorMessage = string.Format(Validations.Required, DataDictionary.EmailAddress);
-
-        Assert.Equal(errorMessage, result.Errors[2]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.PhoneNumber);
-
-        Assert.Equal(errorMessage, result.Errors[3]);
-
-        errorMessage = string.Format(Validations.Range, DataDictionary.Birthdate, BirthDate.MinValue, BirthDate.MaxValue);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[4]);
-
-        errorMessage = string.Format(Validations.InvalidCode, DataDictionary.Gender);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[5]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.FirstName);
-
-        Assert.Equal(errorMessage, result.Errors[6]);
-       
-        errorMessage = string.Format(Validations.Required, DataDictionary.LastName);
-
-        Assert.Equal(errorMessage, result.Errors[7]);
-     
-        Assert.Empty(result.Successes);
-        Assert.Equal(8, result.Errors.Count);
+        AssertValidationErrors(result,
+            string.Format(Validations.Required, DataDictionary.Username),
+            string.Format(Validations.Required, DataDictionary.Password),
+            string.Format(Validations.Required, DataDictionary.EmailAddress),
+            string.Format(Validations.Required, DataDictionary.PhoneNumber),
+            string.Format(Validations.Range, DataDictionary.Birthdate, BirthDate.MinValue, BirthDate.MaxValue),
+            string.Format(Validations.InvalidCode, DataDictionary.Gender),
+            string.Format(Validations.Required, DataDictionary.FirstName),
+            string.Format(Validations.Required, DataDictionary.LastName));
     }
 
     [Fact]
@@ -108,42 +54,15 @@ public class UserTest
             (username: "  AliReza  ", password: "  12345  ", emailAddress: "  AliReza  ", 
                 gender: 10, firstName: "     ", lastName: "     ", birthDate: DateTime.MinValue, phoneNumber: "45154");
 
-        Assert.False(result.IsSuccess);
-
-        var errorMessage = string.Format(Validations.MinLength, DataDictionary.Username, Username.MinLength);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[0]);
- 
-        errorMessage = string.Format(Validations.MinLength, DataDictionary.Password, Username.MinLength);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[1]);
-      
-        errorMessage = string.Format(Validations.RegularExpression, DataDictionary.EmailAddress);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[2]);
-
-        errorMessage = string.Format(Validations.FixLengthNumeric, DataDictionary.PhoneNumber, PhoneNumber.FixLength);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[3]);
-
-        errorMessage = string.Format(Validations.Range, DataDictionary.Birthdate, BirthDate.MinValue, BirthDate.MaxValue);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[4]);
-
-        errorMessage = string.Format(Validations.InvalidCode, DataDictionary.Gender);
-
-        Assert.Equal(errorMessage.CleanString(), result.Errors[5]);
-       
-        errorMessage = string.Format(Validations.Required, DataDictionary.FirstName);
-
-        Assert.Equal(errorMessage, result.Errors[6]);
-       
-        errorMessage = string.Format(Validations.Required, DataDictionary.LastName);
-
-        Assert.Equal(errorMessage, result.Errors[7]);
-    
-        Assert.Empty(result.Successes);
-        Assert.Equal(8, result.Errors.Count);
+        AssertValidationErrors(result,
+            string.Format(Validations.MinLength, DataDictionary.Username, Username.MinLength),
+            string.Format(Validations.MinLength, DataDictionary.Password, Password.MinLength),
+            string.Format(Validations.RegularExpression, DataDictionary.EmailAddress),
+            string.Format(Validations.FixLengthNumeric, DataDictionary.PhoneNumber, PhoneNumber.FixLength),
+            string.Format(Validations.Range, DataDictionary.Birthdate, BirthDate.MinValue, BirthDate.MaxValue),
+            string.Format(Validations.InvalidCode, DataDictionary.Gender),
+            string.Format(Validations.Required, DataDictionary.FirstName),
+            string.Format(Validations.Required, DataDictionary.LastName));
     }
 
 
@@ -169,7 +88,17 @@ public class UserTest
     
         Assert.Equal("Alavi Asl", result.Data.FullName.LastName.Value);
 
+        Assert.Empty(result.Data.DomainEvents);
         Assert.Empty(result.Errors);
         Assert.Empty(result.Successes);
+    }
+
+    private static void AssertValidationErrors(FluentResult<User> result, params string[] expectedErrors)
+    {
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Data);
+        Assert.Empty(result.Successes);
+        Assert.Equal(expectedErrors.Select(message => message.CleanString()).OrderBy(message => message, StringComparer.Ordinal),
+            result.Errors.OrderBy(message => message, StringComparer.Ordinal));
     }
 }

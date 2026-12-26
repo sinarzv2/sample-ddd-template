@@ -430,6 +430,20 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.Equal(1, _recorder.Count);
     }
 
+    [Fact]
+    public async Task Password_change_event_contains_the_users_name_and_email()
+    {
+        await RegisterWithRole();
+        var user = await ReadUser();
+        Assert.Null(_recorder.LastNotification);
+
+        Assert.True(await ChangePassword(user, OldPassword, NewPassword));
+
+        var notification = Assert.IsType<UserPasswordChangedEvent>(_recorder.LastNotification);
+        Assert.Equal(user.FullName, notification.FullName);
+        Assert.Equal(user.Email, notification.EmailAddress);
+    }
+
     private async Task<bool> ChangePassword(User user, string currentPassword, string newPassword)
     {
         await using var scope = _host.Services.CreateAsyncScope();
@@ -529,11 +543,13 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     private sealed class PasswordChangeRecorder : INotificationHandler<UserPasswordChangedEvent>
     {
         public int Count { get; private set; }
+        public UserPasswordChangedEvent? LastNotification { get; private set; }
         public Func<Task>? OnPublished { get; set; }
 
         public Task Handle(UserPasswordChangedEvent notification, CancellationToken cancellationToken)
         {
             Count++;
+            LastNotification = notification;
             return OnPublished?.Invoke() ?? Task.CompletedTask;
         }
     }

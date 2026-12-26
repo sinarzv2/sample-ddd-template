@@ -15,6 +15,8 @@ public class Order : AggregateRoot
         _payments = new List<Payment>();
     }
 
+    public static Order Create() => new();
+
     public bool IsPaid { get; init; }
 
     private readonly List<Item> _items;
@@ -27,9 +29,11 @@ public class Order : AggregateRoot
 
     public FluentResult<Item> AddItem(Product product, Count count)
     {
+        ArgumentNullException.ThrowIfNull(product);
+
         var result = new FluentResult<Item>();
 
-        var hasAny = _items.Any(current => current.Product == product);
+        var hasAny = _items.Any(current => current.Product.Id == product.Id);
 
         if (hasAny)
         {

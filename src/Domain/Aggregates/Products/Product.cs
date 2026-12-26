@@ -11,8 +11,8 @@ public class Product : AggregateRoot
 
     public Product(ProductName productName, SerialNumber serialNumber)
     {
-        ProductName = productName;
-        SerialNumber = serialNumber;
+        ProductName = productName ?? throw new ArgumentNullException(nameof(productName));
+        SerialNumber = serialNumber ?? throw new ArgumentNullException(nameof(serialNumber));
     }
 
     public ProductName ProductName { get; } = ProductName.Default;
