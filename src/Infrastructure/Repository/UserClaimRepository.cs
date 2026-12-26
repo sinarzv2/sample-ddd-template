@@ -12,7 +12,7 @@ public class UserClaimRepository : Repository<UserClaim>, IUserClaimRepository
     {
     }
 
-    public async Task<List<UserClaim>> GetClaimsByType(Guid userId, string type)
+    public Task<List<UserClaim>> GetClaimsByType(Guid userId, string type, CancellationToken cancellationToken = default)
     {
         var userClaims = DbContext.UserClaims.Where(d => d.UserId == userId && d.ClaimType == type).Select(s => new
         {
@@ -28,11 +28,10 @@ public class UserClaimRepository : Repository<UserClaim>, IUserClaimRepository
                 Type = roleClaim.ClaimType,
                 Value = roleClaim.ClaimValue
             };
-        var allClaim = await userClaims.Union(roleClaims).Select(s => new UserClaim()
+        return userClaims.Union(roleClaims).Select(s => new UserClaim()
         {
             ClaimType = s.Type,
             ClaimValue = s.Value
-        }).ToListAsync();
-        return allClaim;
+        }).ToListAsync(cancellationToken);
     }
 }

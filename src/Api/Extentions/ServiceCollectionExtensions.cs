@@ -194,11 +194,11 @@ public static class ServiceCollectionExtensions
             services.AddStackExchangeRedisCache(options =>
             {
                 options.InstanceName = redisSettings.InstanceName;
-                options.ConfigurationOptions = new ConfigurationOptions()
-                {
-                    Password = redisSettings.Password
-                };
-                options.ConnectionMultiplexerFactory = async () => await ConnectionMultiplexer.ConnectAsync(redisSettings.Connection);
+                var configuration = ConfigurationOptions.Parse(redisSettings.Connection);
+                if (!string.IsNullOrEmpty(redisSettings.Password))
+                    configuration.Password = redisSettings.Password;
+
+                options.ConfigurationOptions = configuration;
             });
         }
 

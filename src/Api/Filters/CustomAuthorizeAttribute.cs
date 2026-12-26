@@ -28,40 +28,37 @@ public class CustomAuthorizeAttribute : Attribute, IAsyncAuthorizationFilter
             return;
         }
 
-        var apiResult = new FluentResult();
-        var siteSettings = context.HttpContext.RequestServices.GetRequiredService<IOptionsSnapshot<SiteSettings>>().Value;
+        var services = context.HttpContext.RequestServices;
+        var siteSettings = services.GetRequiredService<IOptionsSnapshot<SiteSettings>>().Value;
         if (siteSettings.UseTokenClaim)
         {
-            if (identity.FindClaimByType(ConstantClaim.Permission)?.Any(d => d.Value == _permission) == true)
+            if (identity.FindClaimByType(ConstantClaim.Permission)?.Any(claim => claim.Value == _permission) == true)
                 return;
-
-
-            apiResult.AddError(Errors.AuthorizationFaild);
-            context.Result = new JsonResult(apiResult) { StatusCode = StatusCodes.Status403Forbidden };
 
         }
         else
         {
-            var mediator = context.HttpContext.RequestServices.GetRequiredService<IMediator>();
-            var permissionsResult = await mediator.Send(new GetClaimsByTypeQuery()
+            var cancellationToken = context.HttpContext.RequestAborted;
+            try
             {
-                Type = ConstantClaim.Permission,
-                UserId = userId
-            });
-            if (permissionsResult.IsSuccess)
-            {
-                var isPermitted = permissionsResult.Data.Any(d => d.ClaimValue == _permission);
-                if (isPermitted) return;
-
-                apiResult.AddError(Errors.AuthorizationFaild);
-                context.Result = new JsonResult(apiResult) { StatusCode = StatusCodes.Status403Forbidden };
-
+                var mediator = services.GetRequiredService<IMediator>();
+                var permissions = await mediator.Send(new GetClaimsByTypeQuery
+                {
+                    Type = ConstantClaim.Permission,
+                    UserId = userId
+                }, cancellationToken);
+                if (permissions.IsSuccess && permissions.Data?.Any(claim => claim.ClaimValue == _permission) == true)
+                    return;
             }
-            else
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                apiResult.AddErrors(permissionsResult.Errors);
-                context.Result = new JsonResult(apiResult) { StatusCode = StatusCodes.Status403Forbidden };
+                var logger = services.GetRequiredService<ILogger<CustomAuthorizeAttribute>>();
+                logger.LogError("Permission lookup failed ({ExceptionType}).", exception.GetType().Name);
             }
         }
+
+        var apiResult = new FluentResult();
+        apiResult.AddError(Errors.AuthorizationFaild);
+        context.Result = new JsonResult(apiResult) { StatusCode = StatusCodes.Status403Forbidden };
     }
 }

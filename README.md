@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) { throw 'SQL Server storage preparation failed' }
 wsl -d SampleTemplate --exec cat /proc/mounts | Select-String ' / ext4 '
 ```
 
-In `.env`, set `ACCEPT_EULA=Y` after reviewing and accepting the SQL Server license. Developer edition is for development and testing. Supply separate, strong local values for `MSSQL_SA_PASSWORD` and `REDIS_PASSWORD`. SQL Server requires at least eight characters with characters from at least three of uppercase, lowercase, digits and symbols. Single-quote passwords in `.env` to preserve literal characters such as `$`. Use a long random alphanumeric Redis password so it can also be used in the API's comma-delimited connection setting. Supply `ELASTIC_PASSWORD` only if you plan to use the logging profile. Keep the file private and out of Git. Use only `config --quiet` to validate configuration with real credentials. Print selected inspect fields rather than the container environment. [SQL Server container quickstart and license](https://learn.microsoft.com/en-us/sql/linux/install-upgrade/quickstart-install-docker?view=sql-server-linux-ver17)
+In `.env`, set `ACCEPT_EULA=Y` after reviewing and accepting the SQL Server license. Developer edition is for development and testing. Supply separate, strong local values for `MSSQL_SA_PASSWORD` and `REDIS_PASSWORD`. SQL Server requires at least eight characters with characters from at least three of uppercase, lowercase, digits and symbols. Single-quote passwords in `.env` to preserve literal characters such as `$`. Supply `ELASTIC_PASSWORD` only if you plan to use the logging profile. Keep the file private and out of Git. Use only `config --quiet` to validate configuration with real credentials. Print selected inspect fields rather than the container environment. [SQL Server container quickstart and license](https://learn.microsoft.com/en-us/sql/linux/install-upgrade/quickstart-install-docker?view=sql-server-linux-ver17)
 
 | Service | Default bind source | Container destination |
 | --- | --- | --- |
@@ -113,10 +113,9 @@ $sql.TrustServerCertificate = $true  # Local SQL container certificate
 $env:ConnectionStrings__SqlServer = $sql.ConnectionString
 $sql.Clear()
 
-$redisPassword = Read-Host -MaskInput 'Local Redis password from .env'
 $env:SiteSettings__RedisSettings__IsEnabled = 'true'
-$env:SiteSettings__RedisSettings__Connection = "127.0.0.1:${redisPort},password=$redisPassword"
-Remove-Variable redisPassword
+$env:SiteSettings__RedisSettings__Connection = "127.0.0.1:${redisPort}"
+$env:SiteSettings__RedisSettings__Password = Read-Host -MaskInput 'Local Redis password from .env'
 
 @{
     'SiteSettings:JwtSettings:SecretKey' = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
@@ -126,7 +125,7 @@ Remove-Variable redisPassword
 
 Run the User Secrets setup once for each local environment. Rerunning it rotates both local JWT keys. User Secrets are intended for development and are stored unencrypted in the user profile. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-7.0)
 
-The Redis multiplexer reads the password from `SiteSettings__RedisSettings__Connection`. Setting `SiteSettings__RedisSettings__Password` alone does not authenticate that multiplexer. The built-in in-memory cache is selected when `SiteSettings__RedisSettings__IsEnabled=false`.
+`SiteSettings__RedisSettings__Password`, when nonempty, sets the Redis connection password and takes precedence over any `password=` option in `SiteSettings__RedisSettings__Connection`. The built-in in-memory cache is selected when `SiteSettings__RedisSettings__IsEnabled=false`.
 
 With the logging profile off, start the API with the checked-in Console sink and leave the Elasticsearch sink variables unset. To opt in, wait for Elasticsearch to be healthy, then set the following values in the API's PowerShell session. The Basic header is a credential, so keep it private. The `elastic` and `sa` credentials in these examples are for local development only. [Serilog Elasticsearch sink configuration](https://github.com/serilog-contrib/serilog-sinks-elasticsearch)
 
@@ -167,7 +166,7 @@ Populate the following environment variables from the deployment secret store or
 | `SiteSettings__JwtSettings__Issuer`, `SiteSettings__JwtSettings__Audience` | Token issuer and audience appropriate for the deployment |
 | `SiteSettings__JwtSettings__NotBeforeMinutes`, `SiteSettings__JwtSettings__ExpirationMinutes` | Nonnegative activation delay and a strictly greater lifetime in minutes |
 | `SiteSettings__IdentitySettings__PasswordRequiredLength`, `SiteSettings__LoginUrl` | Positive Identity password length and relative API login URL |
-| `SiteSettings__RedisSettings__IsEnabled`, `SiteSettings__RedisSettings__Connection` | Optional Redis enable flag and Redis connection configuration. Supply any Redis credentials through the secret store. |
+| `SiteSettings__RedisSettings__IsEnabled`, `SiteSettings__RedisSettings__Connection`, `SiteSettings__RedisSettings__Password` | Optional Redis enable flag, connection configuration and password. Supply any Redis credentials through the secret store. |
 
 JWT keys and the SQL connection string have empty placeholders in the checked-in settings. Cluster logging uses the Console sink by default. To opt in to Elasticsearch, configure `Serilog__Using__1=Serilog.Sinks.Elasticsearch`, `Serilog__WriteTo__1__Name=Elasticsearch`, `Serilog__WriteTo__1__Args__nodeUris=<https-endpoint>` and `Serilog__WriteTo__1__Args__autoRegisterTemplate=false`. If Basic authentication is required, inject `Serilog__WriteTo__1__Args__connectionGlobalHeaders` from the secret store in the form `Authorization=Basic <base64-credentials>`. Provision the logging template separately.
 
@@ -195,6 +194,14 @@ Use the following settings exclusively for the `dotnet Api.dll --bootstrap-admin
 | `BootstrapAdmin__BirthDate` | Profile birth date in `yyyy-MM-dd` format |
 
 Inject the password through the secret store or local User Secrets. Remove the bootstrap inputs from the job environment or local configuration after use. To repeat bootstrap for verification, use the same disposable inputs. Use the account password reset process for later rotations.
+
+## Permission checks
+
+With `SiteSettings__UseTokenClaim=false`, each protected request reads the current direct user permissions and permissions from assigned roles from the database. Committed removals take effect on the next request, regardless of the Redis setting. A failed permission lookup denies access with HTTP 403.
+
+With `SiteSettings__UseTokenClaim=true`, permissions are captured when an access JWT is issued. An already-issued JWT retains its permissions until its `exp` time, set by `SiteSettings__JwtSettings__ExpirationMinutes` from issuance and validated with zero clock skew. Signing in or refreshing issues a new JWT using current permissions. Removing a permission alone does not revoke already-issued JWTs.
+
+The permission regression tests use disposable SQLite data. To exercise the authenticated Redis connection in the same tests, set `STEP6_TEST_REDIS_ENDPOINT` to the endpoint of a disposable Redis instance and supply its password through `STEP6_TEST_REDIS_PASSWORD` before running `dotnet test`.
 
 ## Cutover and rollback
 

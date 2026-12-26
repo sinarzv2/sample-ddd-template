@@ -9,6 +9,7 @@ using System.Text.Json;
 using Application.AccountApplication.Commands;
 using Application.AccountApplication.Dtos;
 using Application.Common.Exceptions;
+using Application.Common.JwtServices;
 using Common.Constant;
 using Common.Models;
 using Common.Resources.Messages;
@@ -24,6 +25,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -50,7 +52,14 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     {
         _connection = new SqliteConnection(_connectionString);
         await _connection.OpenAsync();
-        _host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        _host = WithDatabase(_factory);
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureCreatedAsync();
+    }
+
+    private WebApplicationFactory<Program> WithDatabase(TestingApiFactory factory) =>
+        factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
             services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(_connectionString)
@@ -58,16 +67,97 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             services.AddSingleton<INotificationHandler<UserPasswordChangedEvent>>(_recorder);
         }));
 
-        await using var scope = _host.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureCreatedAsync();
-    }
-
     public async Task DisposeAsync()
     {
         if (_host is not null)
             await _host.DisposeAsync();
         await _factory.DisposeAsync();
         await _connection.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Permission_changes_follow_the_configured_source(bool useTokenClaim, bool redisEnabled)
+    {
+        const string permission = "WeatherForecast.Get";
+        var claim = new Claim(ConstantClaim.Permission, permission);
+        var redisEndpoint = Environment.GetEnvironmentVariable("STEP6_TEST_REDIS_ENDPOINT");
+        var redisPassword = Environment.GetEnvironmentVariable("STEP6_TEST_REDIS_PASSWORD");
+        using var factory = new TestingApiFactory("Testing", new Dictionary<string, string?>
+        {
+            ["SiteSettings:UseTokenClaim"] = useTokenClaim.ToString(),
+            ["SiteSettings:RedisSettings:IsEnabled"] = redisEnabled.ToString(),
+            ["SiteSettings:RedisSettings:Connection"] = redisEndpoint ?? "127.0.0.1:1",
+            ["SiteSettings:RedisSettings:Password"] = redisPassword,
+            ["SiteSettings:RedisSettings:InstanceName"] = $"step6-test:{Guid.NewGuid():N}:"
+        });
+        using var host = WithDatabase(factory);
+        using var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        await RegisterWithRole();
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
+        var user = (await users.FindByNameAsync(UserName))!;
+        var role = (await roles.FindByNameAsync(ConstantRoles.User))!;
+        Assert.True((await roles.AddClaimAsync(role, claim)).Succeeded);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueAccessToken());
+
+        // Exercise the configured cache when a disposable Redis server is supplied.
+        // A legacy entry must never authorize a request after a database permission is removed.
+        if (!redisEnabled || redisEndpoint is not null)
+        {
+            var cache = host.Services.GetRequiredService<IDistributedCache>();
+            var cacheKey = CacheKeys.ClaimsKey(ConstantClaim.Permission, user.Id);
+            var cachedClaim = JsonSerializer.Serialize(new[] { new ClaimDto { ClaimType = claim.Type, ClaimValue = claim.Value } });
+            await cache.SetStringAsync(cacheKey, cachedClaim,
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
+            Assert.True(await cache.GetStringAsync(cacheKey) == cachedClaim);
+        }
+
+        await AssertPermission(HttpStatusCode.OK);
+        Assert.True((await roles.RemoveClaimAsync(role, claim)).Succeeded);
+        await AssertPermission(useTokenClaim ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
+
+        Assert.True((await users.AddClaimAsync(user, claim)).Succeeded);
+        await AssertPermission(HttpStatusCode.OK);
+        Assert.True((await users.RemoveClaimAsync(user, claim)).Succeeded);
+        await AssertPermission(useTokenClaim ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
+
+        if (useTokenClaim)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueAccessToken());
+            await AssertPermission(HttpStatusCode.Forbidden);
+        }
+        else
+        {
+            Assert.True((await users.AddClaimAsync(user, claim)).Succeeded);
+            await AssertPermission(HttpStatusCode.OK);
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE UserClaims");
+            await AssertPermission(HttpStatusCode.Forbidden);
+        }
+
+        async Task<string> IssueAccessToken()
+        {
+            var token = await scope.ServiceProvider.GetRequiredService<IJwtService>().GenerateAsync(user);
+            return token.AccessToken;
+        }
+
+        async Task AssertPermission(HttpStatusCode expectedStatus)
+        {
+            using var response = await client.GetAsync("/api/v1/WeatherForecast");
+            Assert.Equal(expectedStatus, response.StatusCode);
+            if (expectedStatus == HttpStatusCode.Forbidden)
+            {
+                using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                var error = Assert.Single(result.RootElement.GetProperty("errors").EnumerateArray()).GetString();
+                Assert.Equal(Errors.AuthorizationFaild.CleanString(), error);
+            }
+        }
     }
 
     [Fact]
