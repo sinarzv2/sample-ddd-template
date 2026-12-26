@@ -48,7 +48,8 @@ internal static class ProvisioningCommands
             await using var app = builder.Build();
             await using var scope = app.Services.CreateAsyncScope();
             var services = scope.ServiceProvider;
-            var database = services.GetRequiredService<ApplicationDbContext>().Database;
+            var context = services.GetRequiredService<ApplicationDbContext>();
+            var database = context.Database;
 
             if (command == Migrate)
             {
@@ -60,11 +61,13 @@ internal static class ProvisioningCommands
             if ((await database.GetPendingMigrationsAsync()).Any())
                 throw new DataInitializationException("Apply database migrations with --migrate before running bootstrap.");
 
-            await using var transaction = await database.BeginTransactionAsync(IsolationLevel.Serializable);
-            await services.GetRequiredService<RoleDataInitializer>().InitializeDataAsync();
-            if (admin is { } input)
-                await services.GetRequiredService<UserDataInitializer>().InitializeDataAsync(input.User, input.Password);
-            await transaction.CommitAsync();
+            await context.ExecuteInTransactionAsync(async () =>
+            {
+                await services.GetRequiredService<RoleDataInitializer>().InitializeDataAsync();
+                if (admin is { } input)
+                    await services.GetRequiredService<UserDataInitializer>().InitializeDataAsync(input.User, input.Password);
+                return true;
+            }, success => success, CancellationToken.None, IsolationLevel.Serializable);
 
             Console.WriteLine(admin is null ? "Required roles are present." : "Required roles and the requested admin are present.");
             return 0;

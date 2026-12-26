@@ -4,7 +4,7 @@ using Domain.IRepository;
 
 namespace Application.UnitOfWork;
 
-public interface IUnitOfWork : IDisposable, IScopedService
+public interface IUnitOfWork : IScopedService
 {
     IUserRepository UserRepository { get; }
     IRoleRepository RoleRepository { get; }

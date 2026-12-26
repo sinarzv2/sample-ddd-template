@@ -21,7 +21,7 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : class
     }
 
     #region Async Method
-    public virtual async Task<TEntity> GetByIdAsync(CancellationToken cancellationToken, params object[] ids)
+    public virtual async Task<TEntity?> GetByIdAsync(CancellationToken cancellationToken, params object[] ids)
     {
         return await Entities.FindAsync(ids, cancellationToken);
     }
@@ -38,39 +38,17 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : class
             await Entities.AddRangeAsync(entities, cancellationToken).ConfigureAwait(false);
         }
     }
-    public async Task UpdateAsync(TEntity entity)
-    {
-
-        await Task.Run(() => Entities.Update(entity));
-    }
-    public async Task UpdateRangeAsync(IEnumerable<TEntity> entities)
-    {
-
-        if (entities != null)
-        {
-            await Task.Run(() => Entities.UpdateRange(entities));
-        }
-    }
-    public async Task DeleteAsync(TEntity entity)
-    {
-        if (entity == null)
-            throw new ArgumentNullException(nameof(entity));
-        await Task.Run(() => { Entities.Remove(entity); });
-    }
     public async Task DeleteByIdAsync(object id, CancellationToken cancellationToken)
     {
         var entity = await GetByIdAsync(cancellationToken, id);
-        await DeleteAsync(entity);
-    }
-    public async Task DeleteRangeAsync(IEnumerable<TEntity> entities)
-    {
-        await Task.Run(() => Entities.RemoveRange(entities));
+        if (entity is not null)
+            Delete(entity);
     }
 
     #endregion
 
     #region Sync Methods
-    public virtual TEntity GetById(params object[] ids)
+    public virtual TEntity? GetById(params object[] ids)
     {
         return Entities.Find(ids);
     }
@@ -119,10 +97,9 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : class
     public void DeleteById(object id)
     {
         var entity = GetById(id);
-        Delete(entity);
+        if (entity is not null)
+            Delete(entity);
     }
-
-
 
     public virtual void DeleteRange(IEnumerable<TEntity> entities)
     {
@@ -183,19 +160,6 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : class
         var reference = DbContext.Entry(entity).Reference(referenceProperty);
         if (!reference.IsLoaded)
             reference.Load();
-    }
-    #endregion
-
-    #region SaveChange
-
-    public async Task SaveChangesAsync(CancellationToken cancellationToken)
-    {
-        await DbContext.SaveChangesAsync(cancellationToken);
-    }
-
-    public void SaveChanges()
-    {
-        DbContext.SaveChanges();
     }
     #endregion
 }

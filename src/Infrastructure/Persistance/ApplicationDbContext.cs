@@ -1,4 +1,6 @@
-﻿using Domain.Aggregates.Cities;
+﻿using System.Transactions;
+using IsolationLevel = System.Data.IsolationLevel;
+using Domain.Aggregates.Cities;
 using Domain.Aggregates.DiscountCoupons;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Provinces;
@@ -8,6 +10,9 @@ using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Infrastructure.Persistance;
 
@@ -15,14 +20,17 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
 {
     private readonly IHttpContextAccessor _httpContextAccessor;
 
-    private readonly IMediator _mediator;
+    private readonly IPublisher _publisher;
+    private readonly ILogger<ApplicationDbContext> _logger;
+    private (IDbContextTransaction Transaction, List<IDomainEvent> Events)? _transactionEvents;
 
-
-    public ApplicationDbContext(DbContextOptions options, IHttpContextAccessor httpContextAccessor, IMediator mediator)
+    public ApplicationDbContext(DbContextOptions options, IHttpContextAccessor httpContextAccessor, IPublisher publisher,
+        ILogger<ApplicationDbContext>? logger = null)
         : base(options)
     {
         _httpContextAccessor = httpContextAccessor;
-        _mediator = mediator;
+        _publisher = publisher;
+        _logger = logger ?? NullLogger<ApplicationDbContext>.Instance;
     }
 
     public DbSet<City> Cities { get; set; }
@@ -33,11 +41,12 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        var types = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(s => s.GetTypes())
-            .Where(p => typeof(IEntity).IsAssignableFrom(p));
-        var entityTypes =
-            modelBuilder.Model.GetEntityTypes().Where(d => types.Contains(d.ClrType));
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(UserConfig).Assembly);
+
+        var entityTypes = modelBuilder.Model.GetEntityTypes()
+            .Where(entityType => typeof(IEntity).IsAssignableFrom(entityType.ClrType))
+            .ToArray();
 
         foreach (var entityType in entityTypes)
         {
@@ -57,65 +66,148 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
                 .HasMaxLength(100);
 
         }
-
-
-        base.OnModelCreating(modelBuilder);
-        modelBuilder.ApplyConfigurationsFromAssembly(typeof(UserConfig).Assembly);
-
     }
 
-    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = new())
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        ChangeTracker.DetectChanges();
+        var events = PrepareSave();
+        var rows = base.SaveChanges(acceptAllChangesOnSuccess);
+        CompleteSaveAsync(rows, events).GetAwaiter().GetResult();
+        return rows;
+    }
 
-        var entries = ChangeTracker
-            .Entries()
-            .Where(e =>
-                e.State == EntityState.Added
-                || e.State == EntityState.Modified);
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken = default)
+    {
+        var events = PrepareSave();
+        var rows = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        await CompleteSaveAsync(rows, events).ConfigureAwait(false);
+        return rows;
+    }
 
-        foreach (var entityEntry in entries)
+    // Operations may save more than once (for example through the Identity stores).
+    public async Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> operation,
+        Func<TResult, bool> shouldCommit, CancellationToken cancellationToken,
+        IsolationLevel isolationLevel = IsolationLevel.Unspecified)
+    {
+        var events = new List<IDomainEvent>();
+        TResult result;
+
+        await using (var transaction = await Database.BeginTransactionAsync(isolationLevel, cancellationToken))
         {
-            if (entityEntry.Entity is Enumeration)
-                entityEntry.State = EntityState.Unchanged;
-
-            if (entityEntry.Entity is IEntity)
+            _transactionEvents = (transaction, events);
+            var committed = false;
+            try
             {
-
-
-                entityEntry.Property("UpdatedDate").CurrentValue = DateTime.Now;
-                entityEntry.Property("UpdatedBy").CurrentValue =
-                    _httpContextAccessor.HttpContext?.User.Identity?.Name;
-
-                if (entityEntry.State == EntityState.Added)
+                result = await operation();
+                if (shouldCommit(result))
                 {
-                    entityEntry.Property("CreatedBy").CurrentValue =
-                        _httpContextAccessor.HttpContext?.User.Identity?.Name;
-                    entityEntry.Property("CreatedDate").CurrentValue = DateTime.Now;
+                    await transaction.CommitAsync(cancellationToken);
+                    committed = true;
+                }
+            }
+            finally
+            {
+                _transactionEvents = null;
+                if (!committed)
+                {
+                    // A save inside this transaction may already have accepted its tracked changes.
+                    ChangeTracker.Clear();
+                    events.Clear();
                 }
             }
         }
 
-        var affectedRows = await base.SaveChangesAsync(cancellationToken);
-        if (affectedRows > 0)
+        await PublishCommittedEventsAsync(events);
+        return result;
+    }
+
+    private (IAggregateRoot Root, IDomainEvent Event)[] PrepareSave()
+    {
+        ChangeTracker.DetectChanges();
+        var entries = ChangeTracker.Entries().ToArray();
+        var events = entries.Select(entry => entry.Entity).OfType<IAggregateRoot>()
+            .SelectMany(root => root.DomainEvents.Select(domainEvent => (Root: root, Event: domainEvent)))
+            .ToArray();
+
+        if (events.Length > 0 &&
+            (Transaction.Current is not null || Database.GetEnlistedTransaction() is not null ||
+             (Database.CurrentTransaction is { } transaction && _transactionEvents?.Transaction != transaction)))
         {
-            var aggregateRoots =
-                    ChangeTracker.Entries()
-                        .Where(current => current.Entity is IAggregateRoot)
-                        .Select(current => current.Entity as IAggregateRoot)
-                        .ToList();
+            throw new InvalidOperationException("Saves with domain events require a transaction managed by ApplicationDbContext.");
+        }
 
-            foreach (var aggregateRoot in aggregateRoots)
+        var now = DateTime.Now;
+        var actor = _httpContextAccessor.HttpContext?.User.Identity?.Name;
+        foreach (var entry in entries)
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified))
+                continue;
+
+            if (entry.Entity is Enumeration)
             {
-                if (aggregateRoot == null) continue;
-                foreach (var domainEvent in aggregateRoot.DomainEvents)
-                    await _mediator.Publish(domainEvent, cancellationToken);
+                entry.State = EntityState.Unchanged;
+                continue;
+            }
 
-                aggregateRoot.ClearDomainEvents();
+            if (entry.Entity is not IEntity)
+                continue;
+
+            entry.Property("UpdatedDate").CurrentValue = now;
+            entry.Property("UpdatedBy").CurrentValue = actor;
+            if (entry.State == EntityState.Added)
+            {
+                entry.Property("CreatedDate").CurrentValue = now;
+                entry.Property("CreatedBy").CurrentValue = actor;
+            }
+            else
+            {
+                entry.Property("CreatedDate").IsModified = false;
+                entry.Property("CreatedBy").IsModified = false;
             }
         }
 
-        return affectedRows;
+        return events;
+    }
 
+    private Task CompleteSaveAsync(int rows, (IAggregateRoot Root, IDomainEvent Event)[] events)
+    {
+        if (rows == 0 || events.Length == 0)
+            return Task.CompletedTask;
+
+        foreach (var (root, domainEvent) in events)
+            root.RemoveDomainEvent(domainEvent);
+
+        if (_transactionEvents is { } pending)
+        {
+            pending.Events.AddRange(events.Select(item => item.Event));
+            return Task.CompletedTask;
+        }
+
+        return PublishCommittedEventsAsync(events.Select(item => item.Event));
+    }
+
+    private async Task PublishCommittedEventsAsync(IEnumerable<IDomainEvent> events)
+    {
+        foreach (var domainEvent in events)
+        {
+            try
+            {
+                // Commit has succeeded. Request cancellation must not skip the publication attempt.
+                await _publisher.Publish((object)domainEvent, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                try
+                {
+                    _logger.LogError(exception, "Post-commit publication failed for {DomainEvent}.",
+                        domainEvent.GetType().Name);
+                }
+                catch (Exception)
+                {
+                    // A failing logging provider must not turn a committed write into a failed save.
+                }
+            }
+        }
     }
 }

@@ -420,9 +420,11 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.True((await ReadUser()).SecurityStamp == original.SecurityStamp);
         Assert.Equal(0, _recorder.Count);
 
-        _recorder.OnPublished = async () => Assert.True((await ReadUser()).SecurityStamp != original.SecurityStamp);
+        string? stampAtPublication = null;
+        _recorder.OnPublished = async () => { stampAtPublication = (await ReadUser()).SecurityStamp; };
         Assert.True(await ChangePassword(original, OldPassword, NewPassword));
         Assert.True((await ReadUser()).SecurityStamp != original.SecurityStamp);
+        Assert.Equal((await ReadUser()).SecurityStamp, stampAtPublication);
         Assert.Equal(1, _recorder.Count);
         Assert.False(await ChangePassword(original, OldPassword, NewPassword));
         Assert.False((await Send(Login(OldPassword))).IsSuccess);

@@ -1,4 +1,5 @@
 ﻿using Common.Models;
+using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SeedWork;
 using Domain.SharedKernel.ValueObjects;
@@ -86,6 +87,19 @@ public sealed class User : IdentityUser<Guid>, IAggregateRoot
     public void ClearDomainEvents()
     {
         _domainEvents.Clear();
+    }
+
+    public UserPasswordChangedEvent RaisePasswordChangedEvent()
+    {
+        var domainEvent = new UserPasswordChangedEvent(FullName, Email);
+        _domainEvents.Add(domainEvent);
+        return domainEvent;
+    }
+
+    public void RemoveDomainEvent(IDomainEvent? domainEvent)
+    {
+        if (domainEvent is not null)
+            _domainEvents.Remove(domainEvent);
     }
 
     public string SetNewRefreshToken(DateTime utcNow)

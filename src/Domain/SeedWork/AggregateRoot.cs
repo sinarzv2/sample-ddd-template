@@ -25,7 +25,7 @@ public abstract class AggregateRoot : Entity, IAggregateRoot
         _domainEvents.Add(domainEvent);
     }
 
-    protected void RemoveDomainEvent(IDomainEvent? domainEvent)
+    public void RemoveDomainEvent(IDomainEvent? domainEvent)
     {
         if (domainEvent is null)
         {
