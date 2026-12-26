@@ -1,9 +1,7 @@
-﻿using Application.AccountApplication.Queries;
-using Common.Constant;
+﻿using Common.Constant;
 using Common.Models;
 using Common.Resources.Messages;
 using Common.Utilities;
-using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Options;
@@ -13,6 +11,8 @@ namespace Api.Filters;
 public class CustomAuthorizeAttribute : Attribute, IAsyncAuthorizationFilter
 {
     private readonly string _permission;
+    public bool AllowPermissionCaching { get; set; }
+
     public CustomAuthorizeAttribute(string permission)
     {
         _permission = permission;
@@ -41,13 +41,12 @@ public class CustomAuthorizeAttribute : Attribute, IAsyncAuthorizationFilter
             var cancellationToken = context.HttpContext.RequestAborted;
             try
             {
-                var mediator = services.GetRequiredService<IMediator>();
-                var permissions = await mediator.Send(new GetClaimsByTypeQuery
-                {
-                    Type = ConstantClaim.Permission,
-                    UserId = userId
-                }, cancellationToken);
-                if (permissions.IsSuccess && permissions.Data?.Any(claim => claim.ClaimValue == _permission) == true)
+                var lookup = services.GetRequiredService<RequestPermissionLookup>();
+                var permissions = await lookup.GetAsync(userId, ConstantClaim.Permission,
+                    AllowPermissionCaching, cancellationToken);
+                if (permissions?.IsExpired == true)
+                    permissions = await lookup.GetAsync(userId, ConstantClaim.Permission, false, cancellationToken);
+                if (permissions?.Values.Contains(_permission, StringComparer.Ordinal) == true)
                     return;
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

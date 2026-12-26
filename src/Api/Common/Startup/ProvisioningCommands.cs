@@ -39,6 +39,7 @@ internal static class ProvisioningCommands
             builder.Services.AddCustomMediateR();
             if (identity is not null)
             {
+                builder.Services.AddPermissionCaching(builder.Configuration, builder.Environment);
                 builder.Services.AddCustomIdentity(identity);
                 builder.Services.AddScoped<RoleDataInitializer>();
                 builder.Services.AddScoped<UserDataInitializer>();

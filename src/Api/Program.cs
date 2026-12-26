@@ -44,6 +44,7 @@ builder.Services.AddMapster();
 builder.Services.AddScrutor();
 
 builder.Services.AddDistributedCache(siteSettings.RedisSettings);
+builder.Services.AddPermissionCaching(builder.Configuration, builder.Environment, siteSettings.RedisSettings);
 
 builder.Services.AddCustomMediateR();
 

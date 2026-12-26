@@ -28,7 +28,7 @@ public class UserClaimRepository : Repository<UserClaim>, IUserClaimRepository
                 Type = roleClaim.ClaimType,
                 Value = roleClaim.ClaimValue
             };
-        return userClaims.Union(roleClaims).Select(s => new UserClaim()
+        return userClaims.Union(roleClaims).TagWith("Effective permissions").Select(s => new UserClaim()
         {
             ClaimType = s.Type,
             ClaimValue = s.Value

@@ -33,19 +33,7 @@ internal static class StartupSettings
             errors.Add("SiteSettings:JwtSettings:ExpirationMinutes must be greater than NotBeforeMinutes, which must be nonnegative.");
 
         var identity = ReadIdentity(configuration, errors);
-        var redis = ReadSection<RedisSettings>(configuration, "SiteSettings:RedisSettings", errors);
-        if (redis.IsEnabled)
-        {
-            try
-            {
-                if (ConfigurationOptions.Parse(redis.Connection).EndPoints.Count == 0)
-                    errors.Add("SiteSettings:RedisSettings:Connection requires a Redis endpoint when Redis is enabled.");
-            }
-            catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
-            {
-                errors.Add("SiteSettings:RedisSettings:Connection must be a valid Redis configuration when Redis is enabled.");
-            }
-        }
+        var redis = ReadRedis(configuration, errors);
 
         var loginUrl = configuration["SiteSettings:LoginUrl"];
         if (string.IsNullOrWhiteSpace(loginUrl) || !Uri.TryCreate(loginUrl, UriKind.Relative, out _))
@@ -72,6 +60,44 @@ internal static class StartupSettings
         var identity = bootstrap ? ReadIdentity(configuration, errors) : null;
         ThrowIfInvalid(errors);
         return identity;
+    }
+
+    internal static (PermissionCacheSettings Cache, RedisSettings? Redis) ReadPermissionCache(
+        IConfiguration configuration, RedisSettings? redis)
+    {
+        var errors = new List<string>();
+        var cache = ReadSection<PermissionCacheSettings>(configuration, "SiteSettings:PermissionCache", errors);
+        if (cache.IsEnabled)
+        {
+            redis ??= ReadRedis(configuration, errors);
+            if (!redis.IsEnabled)
+                errors.Add("Permission caching requires SiteSettings:RedisSettings:IsEnabled.");
+
+            if (cache.AbsoluteTtlSeconds <= 0)
+                errors.Add("SiteSettings:PermissionCache:AbsoluteTtlSeconds must be positive.");
+        }
+
+        ThrowIfInvalid(errors);
+        return (cache, redis);
+    }
+
+    private static RedisSettings ReadRedis(IConfiguration configuration, List<string> errors)
+    {
+        var redis = ReadSection<RedisSettings>(configuration, "SiteSettings:RedisSettings", errors);
+        if (redis.IsEnabled)
+        {
+            try
+            {
+                if (ConfigurationOptions.Parse(redis.Connection).EndPoints.Count == 0)
+                    errors.Add("SiteSettings:RedisSettings:Connection requires a Redis endpoint when Redis is enabled.");
+            }
+            catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
+            {
+                errors.Add("SiteSettings:RedisSettings:Connection must be a valid Redis configuration when Redis is enabled.");
+            }
+        }
+
+        return redis;
     }
 
     private static void ValidateSqlServer(IConfiguration configuration, List<string> errors)

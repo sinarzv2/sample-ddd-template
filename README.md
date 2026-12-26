@@ -197,11 +197,37 @@ Inject the password through the secret store or local User Secrets. Remove the b
 
 ## Permission checks
 
-With `SiteSettings__UseTokenClaim=false`, each protected request reads the current direct user permissions and permissions from assigned roles from the database. Committed removals take effect on the next request, regardless of the Redis setting. A failed permission lookup denies access with HTTP 403.
+With `SiteSettings__UseTokenClaim=false`, protected actions default to a fresh database read of direct user permissions and permissions from assigned roles. `Account.Revoke` and other actions without `AllowPermissionCaching = true` use this path even when Redis and permission caching are enabled. A failed SQL permission lookup denies access with HTTP 403.
 
 With `SiteSettings__UseTokenClaim=true`, permissions are captured when an access JWT is issued. An already-issued JWT retains its permissions until its `exp` time, set by `SiteSettings__JwtSettings__ExpirationMinutes` from issuance and validated with zero clock skew. Signing in or refreshing issues a new JWT using current permissions. Removing a permission alone does not revoke already-issued JWTs.
 
-The permission regression tests use disposable SQLite data. To exercise the authenticated Redis connection in the same tests, set `STEP6_TEST_REDIS_ENDPOINT` to the endpoint of a disposable Redis instance and supply its password through `STEP6_TEST_REDIS_PASSWORD` before running `dotnet test`.
+### Optional Redis permission cache
+
+Set `SiteSettings__PermissionCache__IsEnabled=true` and `SiteSettings__RedisSettings__IsEnabled=true` to enable caching for explicitly marked actions in database mode. Currently, only `WeatherForecast.Get` is marked. `SiteSettings__PermissionCache__AbsoluteTtlSeconds` defaults to 30. Redis stores one set of effective permission values per application, environment, user ID and claim type, including empty sets. The repository has no tenant dimension. Use the same Redis primary and `SiteSettings__RedisSettings__InstanceName` across replicas and Identity provisioning commands for the same SQL database. Use a distinct instance name for each separate SQL database sharing Redis.
+
+Eligible checks in the same request share a lookup. Across replicas, a short Redis lease coalesces cold reads. The absolute lifetime starts before the SQL read, and hits leave the expiry intact. An inaccessible or unusable cache falls back to the existing SQL query. Bearer tokens are excluded from the cache.
+
+Committed EF Identity writes to user claims and user-role membership invalidate that user's generation. Committed role claim changes and role deletions invalidate the shared generation. User deletion invalidates the user's generation. Publication checks both generations and the refill lease atomically, so a read started under an invalidated generation cannot republish its result. A cache authorization already decided before invalidation can proceed.
+
+If Redis invalidation fails after SQL commits, the API logs an error and the configured TTL bounds how long a prior grant can remain usable by cacheable actions. At the evaluation setting, that is **at most 30 seconds from the start of the cached read**, hence at most 30 seconds after the commit. This also covers raw SQL, bulk writes that bypass EF tracking, ambient or externally committed transactions, and writers running without the invalidation configuration. For a known out-of-band write, delete the shared generation key on the Redis primary after SQL commits. Deleting the generation changes what subsequent reads and fills can use. For example, with the default instance name, app name and production environment:
+
+```text
+DEL permissions:v1:{SampleTemplate_|Api|Production}:generation
+```
+
+Use the namespace prefix values for your deployment. Each component between the braces is URI-escaped. During rollout, enable invalidation on all Identity writers sharing the cache before relying on notifications. Invalidate the generation when lowering the TTL so snapshots created with the earlier lifetime are discarded. Keep actions that require immediate revocation on fresh SQL authorization.
+
+### Permission cache verification
+
+`AccountLifecycleTests` retains strict-mode and token-mode regression coverage using disposable SQLite data. Set `STEP6_TEST_REDIS_ENDPOINT` and, if required, `STEP6_TEST_REDIS_PASSWORD` to exercise Redis in those tests.
+
+`PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. Point `PERMISSION_TEST_SQL` at a disposable SQL Server using a connection string with database creation and removal rights and `PERMISSION_TEST_REDIS` at a dedicated disposable Redis instance whose default user can modify ACLs. Set `PERMISSION_TEST_REDIS_CONTAINER` to that Redis container's Docker name for the outage test. That test pauses Redis and takes its test database offline. Run the suite in isolation because it reads server-wide Redis command statistics and temporarily changes the default user's ACL.
+
+```powershell
+dotnet test tests/Api.IntegrationTests --filter FullyQualifiedName~PermissionCacheTests --logger 'console;verbosity=detailed'
+```
+
+The test output prints EF permission SQL and other EF SQL separately, hit rate and in-process HTTP timing for 100 checks after warm-up.
 
 ## Cutover and rollback
 

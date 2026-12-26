@@ -1,0 +1,501 @@
+using System.Data.Common;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using Api.Filters;
+using Application.AccountApplication.Dtos;
+using Application.AccountApplication.Queries;
+using Application.Common.JwtServices;
+using Common.Constant;
+using Common.Models;
+using Domain.Aggregates.Identity;
+using Infrastructure.Persistance;
+using MediatR;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using StackExchange.Redis;
+using Xunit;
+using Xunit.Abstractions;
+using Role = Domain.Aggregates.Identity.Role;
+
+namespace Api.IntegrationTests;
+
+public sealed class PermissionCacheTests : IAsyncLifetime
+{
+    private const string Weather = "/api/v1/WeatherForecast";
+    private const string UserName = "permission-user";
+    private static readonly Claim WeatherClaim = new(ConstantClaim.Permission, "WeatherForecast.Get");
+    private static readonly Claim RevokeClaim = new(ConstantClaim.Permission, "Account.Revoke");
+    private readonly string _database = $"Permissions_{Guid.NewGuid():N}";
+    private readonly string _instance = $"test-{Guid.NewGuid():N}";
+    private readonly string _secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    private readonly string _encryption = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+    private readonly SqlCounts _sql = new();
+    private readonly QueryGate _gate = new();
+    private readonly ITestOutputHelper _output;
+    private readonly List<WebApplicationFactory<Program>> _hosts = new();
+    private WebApplicationFactory<Program> _first = null!;
+    private WebApplicationFactory<Program> _second = null!;
+    private HttpClient _client = null!;
+    private HttpClient _other = null!;
+    private ConnectionMultiplexer _redis = null!;
+    private string _token = null!;
+    private Guid _userId;
+
+    public PermissionCacheTests(ITestOutputHelper output) => _output = output;
+
+    private static string RedisEndpoint => Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS")!;
+    private static string SqlEndpoint => Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")!;
+
+    public async Task InitializeAsync()
+    {
+        _redis = await ConnectionMultiplexer.ConnectAsync(RedisEndpoint);
+        _first = CreateHost();
+        _second = CreateHost();
+        await using var scope = _first.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.MigrateAsync();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
+        Assert.True((await roles.CreateAsync(Role.Create("Weather").Data)).Succeeded);
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var candidate = User.Create(UserName, "Sample_Test1", "permission@example.test", "09120000000",
+            1, "Permission", "Test", new DateTime(1995, 1, 2));
+        Assert.True(candidate.IsSuccess, string.Join(", ", candidate.Errors));
+        var user = candidate.Data;
+        var result = await users.CreateAsync(user, "Sample_Test1");
+        Assert.True(result.Succeeded, string.Join(", ", result.Errors.Select(error => error.Description)));
+        _userId = user.Id;
+        _token = (await scope.ServiceProvider.GetRequiredService<IJwtService>().GenerateAsync(user)).AccessToken;
+        _client = CreateClient(_first);
+        _other = CreateClient(_second);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_first is not null)
+        {
+            await using var scope = _first.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureDeletedAsync();
+        }
+
+        foreach (var host in Enumerable.Reverse(_hosts))
+            await host.DisposeAsync();
+        _redis?.Dispose();
+    }
+
+    [PermissionServicesFact]
+    public async Task Hundred_warm_checks_and_request_deduplication()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimsAsync(user, new[] { WeatherClaim, RevokeClaim }));
+        using var strict = CreateClient(CreateHost(cacheEnabled: false));
+        await Check(strict, HttpStatusCode.OK);
+        await Check(_client, HttpStatusCode.OK);
+
+        await Measure("Cache off", strict, 100, 0);
+        await Measure("Cache on", _client, 0, 100);
+
+        var redisBefore = await RedisScriptCalls();
+        await Check(_client, HttpStatusCode.OK, "/permission-test/two-filters");
+        Assert.Equal(1, await RedisScriptCalls() - redisBefore);
+
+        // The warm effective set contains Account.Revoke. Revoke must independently load SQL.
+        var sqlBefore = _sql.Snapshot;
+        redisBefore = await RedisScriptCalls();
+        using var revoked = await _client.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        Assert.Equal(1, _sql.Snapshot.Permission - sqlBefore.Permission);
+        Assert.Equal(0, await RedisScriptCalls() - redisBefore);
+
+        await using var scope = _second.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"DELETE FROM UserClaims WHERE UserId = {_userId} AND ClaimValue = {RevokeClaim.Value}");
+        sqlBefore = _sql.Snapshot;
+        redisBefore = await RedisScriptCalls();
+        using var denied = await _client.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(1, _sql.Snapshot.Permission - sqlBefore.Permission);
+        Assert.Equal(0, await RedisScriptCalls() - redisBefore);
+    }
+
+    [PermissionServicesFact]
+    public async Task Token_claim_mode_keeps_the_issued_permission_and_skips_the_cache()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        var tokenMode = CreateHost(useTokenClaim: true);
+        using var client = CreateClient(tokenMode);
+        await using var scope = tokenMode.Services.CreateAsyncScope();
+        var user = (await scope.ServiceProvider.GetRequiredService<UserManager<User>>().FindByNameAsync(UserName))!;
+        var tokens = scope.ServiceProvider.GetRequiredService<IJwtService>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            (await tokens.GenerateAsync(user)).AccessToken);
+        await ChangeUser(_second, (users, current) => users.RemoveClaimAsync(current, WeatherClaim));
+
+        var before = _sql.Snapshot;
+        var redisBefore = await RedisScriptCalls();
+        await Check(client, HttpStatusCode.OK);
+        Assert.Equal(before, _sql.Snapshot);
+        Assert.Equal(redisBefore, await RedisScriptCalls());
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            (await tokens.GenerateAsync(user)).AccessToken);
+        await Check(client, HttpStatusCode.Forbidden);
+    }
+
+    [PermissionServicesFact]
+    public async Task Changes_follow_commit_and_in_flight_revocation_cannot_repopulate()
+    {
+        await Check(_client, HttpStatusCode.Forbidden);
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        await ChangeUser(_second, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.Forbidden);
+
+        await ChangeRole((roles, role) => roles.AddClaimAsync(role, WeatherClaim));
+        await using (var scope = _second.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var user = (await users.FindByIdAsync(_userId.ToString()))!;
+            Assert.True((await users.AddToRoleAsync(user, "Weather")).Succeeded);
+            await Check(_client, HttpStatusCode.Forbidden);
+            await transaction.CommitAsync();
+        }
+        await Check(_client, HttpStatusCode.OK);
+
+        await ChangeRole((roles, role) => roles.RemoveClaimAsync(role, WeatherClaim));
+        await Check(_client, HttpStatusCode.Forbidden);
+        await ChangeRole((roles, role) => roles.AddClaimAsync(role, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+
+        await using (var scope = _second.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var user = (await users.FindByIdAsync(_userId.ToString()))!;
+            Assert.True((await users.RemoveFromRoleAsync(user, "Weather")).Succeeded);
+            await transaction.RollbackAsync();
+        }
+        var before = _sql.Snapshot;
+        await Check(_client, HttpStatusCode.OK);
+        Assert.Equal(before, _sql.Snapshot);
+
+        await ChangeUser(_second, (users, user) => users.RemoveFromRoleAsync(user, "Weather"));
+        await Check(_client, HttpStatusCode.Forbidden);
+
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        var delay = _gate.HoldNext();
+        var request = Check(_client, HttpStatusCode.Forbidden);
+        try
+        {
+            await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await ChangeUser(_second, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+            await Check(_other, HttpStatusCode.Forbidden);
+        }
+        finally
+        {
+            delay.Resume.TrySetResult();
+        }
+        await request;
+        await Check(_client, HttpStatusCode.Forbidden);
+    }
+
+    [PermissionServicesFact]
+    public async Task Concurrent_misses_coalesce_across_two_hosts()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        var before = _sql.Snapshot;
+        var delay = _gate.HoldNext();
+        var first = Check(_client, HttpStatusCode.OK);
+        await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var followers = Enumerable.Range(0, 24)
+            .Select(i => Check(i % 2 == 0 ? _client : _other, HttpStatusCode.OK)).ToArray();
+        try
+        {
+            await Task.Delay(150);
+            Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
+        }
+        finally
+        {
+            delay.Resume.TrySetResult();
+        }
+        await Task.WhenAll(followers.Append(first));
+        Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
+        _output.WriteLine("Concurrent cold requests across two hosts: 25. Permission SQL: 1.");
+    }
+
+    [PermissionServicesFact]
+    public async Task Absolute_expiry_bounds_out_of_band_writes_and_failed_invalidation()
+    {
+        var shortTtl = CreateHost(ttlSeconds: 2);
+        using var client = CreateClient(shortTtl);
+        await ChangeUser(shortTtl, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(client, HttpStatusCode.OK);
+        var sinceWarm = Stopwatch.StartNew();
+        await using (var scope = _second.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM UserClaims WHERE UserId = {_userId} AND ClaimType = {WeatherClaim.Type}");
+        }
+        // A hit halfway through the lifetime must not push the original deadline out.
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Check(client, HttpStatusCode.OK);
+        await WaitForExpiry(sinceWarm, client);
+
+        await ChangeUser(shortTtl, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(client, HttpStatusCode.OK);
+        sinceWarm.Restart();
+        var admin = _redis.GetDatabase();
+        await admin.ExecuteAsync("ACL", "SETUSER", "default", "-del", "-unlink");
+        try
+        {
+            await ChangeUser(shortTtl, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+            await Check(client, HttpStatusCode.OK);
+        }
+        finally
+        {
+            await admin.ExecuteAsync("ACL", "SETUSER", "default", "+del", "+unlink");
+        }
+        await WaitForExpiry(sinceWarm, client);
+    }
+
+    [PermissionServicesFact(needsDocker: true)]
+    public async Task Redis_outage_falls_back_to_sql_and_unavailable_sql_denies()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        await Docker("pause");
+        try
+        {
+            var before = _sql.Snapshot;
+            await Check(_client, HttpStatusCode.OK);
+            Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
+            await SetDatabaseOnline(false);
+            try
+            {
+                await Check(_client, HttpStatusCode.Forbidden);
+                using var denied = await _client.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+            finally
+            {
+                await SetDatabaseOnline(true);
+            }
+        }
+        finally
+        {
+            await Docker("unpause");
+        }
+    }
+
+    private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30, bool useTokenClaim = false)
+    {
+        var sql = new SqlConnectionStringBuilder(SqlEndpoint) { InitialCatalog = _database, ConnectTimeout = 2 };
+        var redis = ConfigurationOptions.Parse(RedisEndpoint);
+        redis.AsyncTimeout = 500;
+        redis.ConnectTimeout = 1000;
+        var factory = new TestingApiFactory("Testing", new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:SqlServer"] = sql.ConnectionString,
+            ["SiteSettings:JwtSettings:SecretKey"] = _secret,
+            ["SiteSettings:JwtSettings:EncryptKey"] = _encryption,
+            ["SiteSettings:UseTokenClaim"] = useTokenClaim.ToString(),
+            ["SiteSettings:RedisSettings:IsEnabled"] = "true",
+            ["SiteSettings:RedisSettings:Connection"] = redis.ToString(includePassword: true),
+            ["SiteSettings:RedisSettings:InstanceName"] = $"{_instance}-{ttlSeconds}",
+            ["SiteSettings:PermissionCache:IsEnabled"] = cacheEnabled.ToString(),
+            ["SiteSettings:PermissionCache:AbsoluteTtlSeconds"] = ttlSeconds.ToString()
+        });
+        var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            var options = services.Single(service => service.ServiceType == typeof(DbContextOptions<ApplicationDbContext>));
+            services.Replace(ServiceDescriptor.Scoped(provider =>
+                new DbContextOptionsBuilder<ApplicationDbContext>(
+                    (DbContextOptions<ApplicationDbContext>)options.ImplementationFactory!(provider))
+                    .AddInterceptors(_sql).Options));
+            services.AddSingleton<IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>(_gate);
+            services.AddControllers().AddApplicationPart(typeof(PermissionTestController).Assembly);
+        }));
+        _hosts.Add(factory);
+        return host;
+    }
+
+    private HttpClient CreateClient(WebApplicationFactory<Program> host)
+    {
+        var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        return client;
+    }
+
+    private static async Task Check(HttpClient client, HttpStatusCode expected, string route = Weather)
+    {
+        using var response = await client.GetAsync(route);
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    private async Task ChangeUser(WebApplicationFactory<Program> host, Func<UserManager<User>, User, Task<IdentityResult>> change)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var user = (await users.FindByIdAsync(_userId.ToString()))!;
+        Assert.True((await change(users, user)).Succeeded);
+    }
+
+    private async Task ChangeRole(Func<RoleManager<Role>, Role, Task<IdentityResult>> change)
+    {
+        await using var scope = _second.Services.CreateAsyncScope();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
+        var role = (await roles.FindByNameAsync("Weather"))!;
+        Assert.True((await change(roles, role)).Succeeded);
+    }
+
+    private async Task Measure(string label, HttpClient client, int permissionSql, int expectedRedisCalls)
+    {
+        var before = _sql.Snapshot;
+        var redisBefore = await RedisScriptCalls();
+        var timings = new double[100];
+        for (var i = 0; i < timings.Length; i++)
+        {
+            var started = Stopwatch.GetTimestamp();
+            await Check(client, HttpStatusCode.OK);
+            timings[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+        Array.Sort(timings);
+        var after = _sql.Snapshot;
+        var redisCalls = await RedisScriptCalls() - redisBefore;
+        var hits = redisCalls == timings.Length ? timings.Length - (after.Permission - before.Permission) : 0;
+        _output.WriteLine($"{label}: permission SQL {after.Permission - before.Permission}; other SQL {after.Other - before.Other}; " +
+            $"hits {hits}/100; mean {timings.Average():F3} ms; p50 {(timings[49] + timings[50]) / 2:F3} ms; p95 {timings[94]:F3} ms.");
+        Assert.Equal(permissionSql, after.Permission - before.Permission);
+        Assert.Equal(0, after.Other - before.Other);
+        Assert.Equal(expectedRedisCalls, redisCalls);
+    }
+
+    private async Task<long> RedisScriptCalls()
+    {
+        var info = (string)(await _redis.GetDatabase().ExecuteAsync("INFO", "commandstats"))!;
+        return Regex.Matches(info, @"cmdstat_eval(?:sha)?:calls=(\d+)").Sum(match => long.Parse(match.Groups[1].Value));
+    }
+
+    private async Task WaitForExpiry(Stopwatch sinceWarm, HttpClient client)
+    {
+        var remaining = TimeSpan.FromMilliseconds(2250) - sinceWarm.Elapsed;
+        if (remaining > TimeSpan.Zero)
+            await Task.Delay(remaining);
+        var before = _sql.Snapshot;
+        await Check(client, HttpStatusCode.Forbidden);
+        Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
+    }
+
+    private async Task SetDatabaseOnline(bool online)
+    {
+        var builder = new SqlConnectionStringBuilder(SqlEndpoint) { InitialCatalog = "master" };
+        await using var connection = new SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"ALTER DATABASE [{_database}] SET {(online ? "ONLINE" : "OFFLINE WITH ROLLBACK IMMEDIATE")}";
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task Docker(string operation)
+    {
+        using var process = Process.Start(new ProcessStartInfo("docker")
+        {
+            UseShellExecute = false,
+            ArgumentList = { operation, Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER")! }
+        })!;
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    private sealed class SqlCounts : DbCommandInterceptor
+    {
+        private int _permission;
+        private int _other;
+        public (int Permission, int Other) Snapshot => (Volatile.Read(ref _permission), Volatile.Read(ref _other));
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.StartsWith("-- Effective permissions", StringComparison.Ordinal))
+                Interlocked.Increment(ref _permission);
+            else
+                Interlocked.Increment(ref _other);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _other);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<object> result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _other);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class QueryGate : IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>
+    {
+        internal sealed record Delay(TaskCompletionSource Reached, TaskCompletionSource Resume);
+        private Delay? _next;
+
+        internal Delay HoldNext() => _next = new Delay(new(TaskCreationOptions.RunContinuationsAsynchronously),
+            new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        public async Task<FluentResult<List<ClaimDto>>> Handle(GetClaimsByTypeQuery request,
+            RequestHandlerDelegate<FluentResult<List<ClaimDto>>> next, CancellationToken cancellationToken)
+        {
+            var delay = Interlocked.Exchange(ref _next, null);
+            var result = await next();
+            if (delay is not null)
+            {
+                delay.Reached.TrySetResult();
+                await delay.Resume.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+            return result;
+        }
+    }
+}
+
+public sealed class PermissionServicesFactAttribute : FactAttribute
+{
+    public PermissionServicesFactAttribute(bool needsDocker = false)
+    {
+        if (Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL") is null ||
+            Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS") is null ||
+            (needsDocker && Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER") is null))
+            Skip = "Requires disposable SQL Server and Redis. The outage test also requires the Redis Docker container name.";
+    }
+}
+
+[Route("permission-test/two-filters")]
+public sealed class PermissionTestController : ControllerBase
+{
+    [HttpGet]
+    [TestWeatherPermission]
+    [CustomAuthorize("Account.Revoke", AllowPermissionCaching = true)]
+    public IActionResult Get() => Ok();
+}
+
+public sealed class TestWeatherPermissionAttribute : CustomAuthorizeAttribute
+{
+    public TestWeatherPermissionAttribute() : base("WeatherForecast.Get") => AllowPermissionCaching = true;
+}

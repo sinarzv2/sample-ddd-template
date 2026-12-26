@@ -21,7 +21,7 @@ public class WeatherForecastController : BaseV1Controller
 
     [HttpGet(Name = "GetWeatherForecast")]
 
-    [CustomAuthorize("WeatherForecast.Get")]
+    [CustomAuthorize("WeatherForecast.Get", AllowPermissionCaching = true)]
     public IEnumerable<WeatherForecast> Get()
     {
         return Enumerable.Range(1, 5).Select(index => new WeatherForecast

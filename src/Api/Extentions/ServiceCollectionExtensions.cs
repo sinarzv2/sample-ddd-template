@@ -1,11 +1,15 @@
 ﻿using Api.Common.Swagger;
 using Application.AccountApplication.EventHandlers;
+using Application.AccountApplication.Queries;
+using Api.Common.Startup;
+using Api.Filters;
 using Application.Common;
 using Common.DependencyLifeTime;
 using Common.Models;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Infrastructure.Persistance;
+using Infrastructure.Permissions;
 using Infrastructure.Repository;
 using Mapster;
 using MapsterMapper;
@@ -30,9 +34,11 @@ public static class ServiceCollectionExtensions
     public static void AddDbContext(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("SqlServer");
-        services.AddDbContext<ApplicationDbContext>(options =>
+        services.AddDbContext<ApplicationDbContext>((provider, options) =>
         {
             options.UseSqlServer(connectionString);
+            if (provider.GetService<PermissionChangeInterceptor>() is { } changes)
+                options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
             //options.LogTo(Console.WriteLine);
         });
     }
@@ -194,11 +200,7 @@ public static class ServiceCollectionExtensions
             services.AddStackExchangeRedisCache(options =>
             {
                 options.InstanceName = redisSettings.InstanceName;
-                var configuration = ConfigurationOptions.Parse(redisSettings.Connection);
-                if (!string.IsNullOrEmpty(redisSettings.Password))
-                    configuration.Password = redisSettings.Password;
-
-                options.ConfigurationOptions = configuration;
+                options.ConfigurationOptions = CreateRedisOptions(redisSettings);
             });
         }
 
@@ -207,6 +209,33 @@ public static class ServiceCollectionExtensions
             services.AddDistributedMemoryCache();
         }
 
+    }
+
+    private static ConfigurationOptions CreateRedisOptions(RedisSettings settings)
+    {
+        var options = ConfigurationOptions.Parse(settings.Connection);
+        if (!string.IsNullOrEmpty(settings.Password))
+            options.Password = settings.Password;
+        return options;
+    }
+
+    public static void AddPermissionCaching(this IServiceCollection services, IConfiguration configuration,
+        IHostEnvironment environment, RedisSettings? redisSettings = null)
+    {
+        services.AddScoped<RequestPermissionLookup>();
+        var (cache, redis) = StartupSettings.ReadPermissionCache(configuration, redisSettings);
+        if (!cache.IsEnabled)
+            return;
+
+        var options = CreateRedisOptions(redis!);
+        options.AbortOnConnectFail = false;
+        options.ConnectRetry = 0;
+        services.AddSingleton(provider => new RedisPermissionCache(options, redis!.InstanceName ?? "",
+            environment.ApplicationName, environment.EnvironmentName, TimeSpan.FromSeconds(cache.AbsoluteTtlSeconds),
+            provider.GetRequiredService<ILogger<RedisPermissionCache>>()));
+        services.AddSingleton<IEffectivePermissionCache>(provider => provider.GetRequiredService<RedisPermissionCache>());
+        services.AddSingleton<PermissionChangeInterceptor>();
+        services.AddSingleton<PermissionCommitInterceptor>();
     }
 
     public static void AddCustomMediateR(this IServiceCollection services)
