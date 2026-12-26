@@ -40,12 +40,8 @@ public class LoginCommandHandler : ICommandHandler<LoginCommand, TokenDto>
         }
 
         var tokenModel = await _jwtService.GenerateAsync(user);
-        var refreshTokenResult = user.SetNewRefreshToken();
-        if (!refreshTokenResult.IsSuccess)
-        {
-            result.AddErrors(refreshTokenResult.Errors);
-            return result;
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var refreshToken = user.SetNewRefreshToken(DateTime.UtcNow);
         var update = await _userManager.UpdateAsync(user);
         if (!update.Succeeded)
         {
@@ -53,7 +49,7 @@ public class LoginCommandHandler : ICommandHandler<LoginCommand, TokenDto>
             return result;
         }
 
-        tokenModel.RefreshToken = user.RefreshToken.Token;
+        tokenModel.RefreshToken = refreshToken;
         result.SetData(tokenModel);
         return result;
     }

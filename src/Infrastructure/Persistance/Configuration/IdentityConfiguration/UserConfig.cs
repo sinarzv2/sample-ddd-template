@@ -53,17 +53,15 @@ class UserConfig : IEntityTypeConfiguration<User>
 
         builder.OwnsOne(p => p.RefreshToken, p =>
         {
-
-            p.Property(d => d.Token)
-                .HasColumnName(nameof(RefreshToken))
+            p.Property(d => d.Digest)
+                .HasColumnName("RefreshTokenDigest")
                 .IsRequired()
-                .HasMaxLength(RefreshToken.MaxLength)
-                .UsePropertyAccessMode(PropertyAccessMode.Field);
+                .IsUnicode(false)
+                .HasMaxLength(RefreshToken.DigestLength);
 
-            p.Property(pp => pp.ExpiryTime)
-                .IsRequired()
-                .UsePropertyAccessMode(PropertyAccessMode.Field)
-                .HasColumnName("RefreshTokenExpiryTime");
+            p.Property(d => d.ExpiresAtUtc)
+                .HasColumnName("RefreshTokenExpiresAtUtc")
+                .HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
         });
     }
 }

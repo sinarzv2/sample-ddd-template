@@ -5,6 +5,7 @@ using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Domain.SeedWork;
 using Microsoft.AspNetCore.Identity;
+using System.Security.Claims;
 
 namespace Application.AccountApplication.Commands;
 
@@ -28,21 +29,26 @@ public class RefreshTokenCommandHandler : ICommandHandler<RefreshTokenCommand, T
             result.AddErrors(principal.Errors);
             return result;
         }
-        var user = await _userManager.FindByNameAsync(principal.Data.Identity?.Name!);
-        if (user is null || !user.IsActive || user.RefreshToken.Token != request.RefreshToken ||
-            user.RefreshToken.ExpiryTime <= DateTime.Now || await _userManager.IsLockedOutAsync(user))
+        var userIdClaim = principal.Data.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(userIdClaim, out var userId) || userId == Guid.Empty)
+        {
+            result.AddError(Errors.InvalidToken);
+            return result;
+        }
+
+        var user = await _userManager.FindByIdAsync(userId.ToString());
+        if (user is null || !user.IsActive ||
+            user.RefreshToken?.IsValid(request.RefreshToken, DateTime.UtcNow) != true ||
+            await _userManager.IsLockedOutAsync(user))
         {
             result.AddError(Errors.InvalidRefreshToken);
             return result;
         }
         var tokenModel = await _jwtService.GenerateAsync(user);
-        var refreshTokenResult = user.SetNewRefreshToken();
-        if (!refreshTokenResult.IsSuccess)
-        {
-            result.AddErrors(refreshTokenResult.Errors);
-            return result;
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var refreshToken = user.SetNewRefreshToken(DateTime.UtcNow);
 
+        // Identity checks and advances the user's concurrency stamp in the same write as rotation.
         var update = await _userManager.UpdateAsync(user);
         if (!update.Succeeded)
         {
@@ -50,7 +56,7 @@ public class RefreshTokenCommandHandler : ICommandHandler<RefreshTokenCommand, T
             return result;
         }
 
-        tokenModel.RefreshToken = user.RefreshToken.Token;
+        tokenModel.RefreshToken = refreshToken;
         result.SetData(tokenModel);
         return result;
     }

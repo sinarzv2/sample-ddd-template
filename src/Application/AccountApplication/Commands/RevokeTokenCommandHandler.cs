@@ -1,5 +1,4 @@
-﻿using Application.UnitOfWork;
-using Common.Models;
+﻿using Common.Models;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Domain.SeedWork;
@@ -9,13 +8,11 @@ namespace Application.AccountApplication.Commands;
 
 public class RevokeTokenCommandHandler : ICommandHandler<RevokeTokenCommand>
 {
-    private readonly IUnitOfWork _unitOfWork;
     private readonly UserManager<User> _userManager;
 
-    public RevokeTokenCommandHandler(UserManager<User> userManager, IUnitOfWork unitOfWork)
+    public RevokeTokenCommandHandler(UserManager<User> userManager)
     {
         _userManager = userManager;
-        _unitOfWork = unitOfWork;
     }
 
     public async Task<FluentResult> Handle(RevokeTokenCommand request, CancellationToken cancellationToken)
@@ -28,8 +25,10 @@ public class RevokeTokenCommandHandler : ICommandHandler<RevokeTokenCommand>
             return result;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         user.RevokeToken();
-        await _unitOfWork.CommitChangesAsync(cancellationToken);
+        var update = await _userManager.UpdateAsync(user);
+        result.AddErrors(update.Errors.Select(error => error.Description));
         return result;
     }
 }

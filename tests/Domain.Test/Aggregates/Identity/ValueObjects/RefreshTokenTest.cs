@@ -5,31 +5,32 @@ namespace Domain.Test.Aggregates.Identity.ValueObjects;
 public class RefreshTokenTest
 {
     [Fact]
-    public void Create_CreateRefreshToken_ResultIsSuccess()
+    public void Create_issues_a_random_token_and_sets_UTC_expiration()
     {
-        var result = RefreshToken.Create();
+        var now = DateTime.UtcNow;
+        var (session, token) = RefreshToken.Create(now);
+        var (_, otherToken) = RefreshToken.Create(now);
 
-        Assert.True(result.IsSuccess);
-            
-        Assert.NotEmpty(result.Data.Token);
-        Assert.Equal(result.Data.ExpiryTime.Date, DateTime.Now.AddDays(RefreshToken.ExpirationRefreshTimeDays).Date);
-        Assert.Empty(result.Errors);
-        Assert.Empty(result.Successes);
+        Assert.Equal(32, Convert.FromBase64String(token).Length);
+        Assert.False(token == otherToken);
+        Assert.True(session.IsValid(token, now));
+        Assert.False(session.IsValid(otherToken, now));
+        Assert.Equal(now.AddDays(RefreshToken.ExpirationRefreshTimeDays), session.ExpiresAtUtc);
+        Assert.Equal(DateTimeKind.Utc, session.ExpiresAtUtc.Kind);
     }
 
     [Fact]
-    public void Create_CleareToken_ResultIsSuccess()
+    public void User_revocation_clears_the_session()
     {
-        var result = RefreshToken.Create();
+        var user = Domain.Aggregates.Identity.User.Create("test-user", "Disposable_1",
+            "disposable@example.test", "09120000000", 1, "Test", "User", new DateTime(1995, 1, 2)).Data;
+        Assert.Null(user.RefreshToken);
+        var now = DateTime.UtcNow;
+        var token = user.SetNewRefreshToken(now);
+        Assert.True(user.RefreshToken?.IsValid(token, now));
+        Assert.False(user.RefreshToken?.IsValid(token, user.RefreshToken.ExpiresAtUtc));
 
-        Assert.True(result.IsSuccess);
-
-        var refreshToken = result.Data;
-
-        refreshToken.ClearToken();
-
-        Assert.Empty(result.Data.Token);
-        Assert.Empty(result.Errors);
-        Assert.Empty(result.Successes);
+        user.RevokeToken();
+        Assert.Null(user.RefreshToken);
     }
 }

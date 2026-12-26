@@ -75,37 +75,29 @@ public sealed class User : IdentityUser<Guid>, IAggregateRoot
         PhoneNumber = phoneNumber.Value;
         BirthDate = birthDate;
         IsActive = isActive;
-        SetNewRefreshToken();
     }
 
     public FullName FullName { get; init; } = FullName.Default;
     public BirthDate BirthDate { get; init; } = BirthDate.Default;
     public bool IsActive { get; init; }
-    public RefreshToken RefreshToken { get; private set; } = RefreshToken.Create().Data;
+    [JsonIgnore]
+    public RefreshToken? RefreshToken { get; private set; }
 
     public void ClearDomainEvents()
     {
         _domainEvents.Clear();
     }
 
-    public FluentResult SetNewRefreshToken()
+    public string SetNewRefreshToken(DateTime utcNow)
     {
-        var result = new FluentResult();
-        var refreshTokenResult = RefreshToken.Create();
-
-        if (refreshTokenResult.Errors.Any())
-        {
-            result.AddErrors(refreshTokenResult.Errors);
-
-            return result;
-        }
-        RefreshToken = refreshTokenResult.Data;
-        return result;
+        var (session, token) = RefreshToken.Create(utcNow);
+        RefreshToken = session;
+        return token;
     }
 
 
     public void RevokeToken()
     {
-        RefreshToken.ClearToken();
+        RefreshToken = null;
     }
 }

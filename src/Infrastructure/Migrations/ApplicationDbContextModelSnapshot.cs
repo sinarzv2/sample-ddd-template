@@ -17,7 +17,7 @@ namespace Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "7.0.9")
+                .HasAnnotation("ProductVersion", "7.0.13")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -528,15 +528,16 @@ namespace Infrastructure.Migrations
                                 .ValueGeneratedOnAdd()
                                 .HasColumnType("uniqueidentifier");
 
-                            b1.Property<DateTime>("ExpiryTime")
-                                .HasColumnType("datetime2")
-                                .HasColumnName("RefreshTokenExpiryTime");
-
-                            b1.Property<string>("Token")
+                            b1.Property<string>("Digest")
                                 .IsRequired()
-                                .HasMaxLength(44)
-                                .HasColumnType("nvarchar(44)")
-                                .HasColumnName("RefreshToken");
+                                .HasMaxLength(64)
+                                .IsUnicode(false)
+                                .HasColumnType("varchar(64)")
+                                .HasColumnName("RefreshTokenDigest");
+
+                            b1.Property<DateTime>("ExpiresAtUtc")
+                                .HasColumnType("datetime2")
+                                .HasColumnName("RefreshTokenExpiresAtUtc");
 
                             b1.HasKey("UserId");
 
@@ -589,8 +590,7 @@ namespace Infrastructure.Migrations
                     b.Navigation("FullName")
                         .IsRequired();
 
-                    b.Navigation("RefreshToken")
-                        .IsRequired();
+                    b.Navigation("RefreshToken");
                 });
 
             modelBuilder.Entity("Domain.Aggregates.Identity.UserClaim", b =>

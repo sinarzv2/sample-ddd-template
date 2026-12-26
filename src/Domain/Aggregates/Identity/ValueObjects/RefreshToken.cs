@@ -1,60 +1,42 @@
-﻿using Common.Models;
-using Common.Resources.Messages;
-using Common.Resources;
 using Domain.SeedWork;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Domain.Aggregates.Identity.ValueObjects;
 
-public class RefreshToken : ValueObject
+public sealed class RefreshToken : ValueObject
 {
-    public const int MaxLength = 44;
+    private const int TokenLength = 44;
+    public const int DigestLength = 64;
     public const int ExpirationRefreshTimeDays = 7;
-    public static FluentResult<RefreshToken> Create()
+
+    public string Digest { get; }
+    public DateTime ExpiresAtUtc { get; }
+
+    private RefreshToken(string digest, DateTime expiresAtUtc)
     {
-        var result = new FluentResult<RefreshToken>();
-
-        var token = Generate();
-
-        if (token.Length > MaxLength)
-        {
-            var errorMessage = string.Format(Validations.MaxLength, DataDictionary.RefreshToken, MaxLength);
-
-            result.AddError(errorMessage);
-
-            return result;
-        }
-        var refreshToken = new RefreshToken(Generate(), DateTime.Now.AddDays(ExpirationRefreshTimeDays));
-        result.SetData(refreshToken);
-        return result;
-    }
-    public void ClearToken()
-    {
-        Token = string.Empty;
-    }
-    public string Token { get; private set; } = string.Empty;
-    public DateTime ExpiryTime { get; init; }
-
-    private RefreshToken()
-    {
+        Digest = digest;
+        ExpiresAtUtc = expiresAtUtc;
     }
 
-    private RefreshToken(string token, DateTime expiryTime) : this()
+    public static (RefreshToken Session, string Token) Create(DateTime utcNow)
     {
-        Token = token;
-        ExpiryTime = expiryTime;
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var digest = Convert.ToHexString(Hash(token));
+        return (new RefreshToken(digest, utcNow.AddDays(ExpirationRefreshTimeDays)), token);
     }
+
+    public bool IsValid(string? token, DateTime utcNow)
+    {
+        return token?.Length == TokenLength && utcNow < ExpiresAtUtc &&
+            CryptographicOperations.FixedTimeEquals(Convert.FromHexString(Digest), Hash(token));
+    }
+
     protected override IEnumerable<object?> GetEqualityComponents()
     {
-        yield return Token;
-        yield return ExpiryTime;
+        yield return Digest;
+        yield return ExpiresAtUtc;
     }
 
-    private static string Generate()
-    {
-        var randomNumber = new byte[32];
-        using var rng = RandomNumberGenerator.Create();
-        rng.GetBytes(randomNumber);
-        return Convert.ToBase64String(randomNumber);
-    }
+    private static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
 }

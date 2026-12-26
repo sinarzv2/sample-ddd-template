@@ -28,13 +28,14 @@ public class JwtService : IJwtService
         var claims = await GetClaimsAsync(user);
         var signingCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey)), SecurityAlgorithms.HmacSha256Signature);
         var encryptingCredentials = new EncryptingCredentials(new SymmetricSecurityKey(Convert.FromBase64String(encryptionkey)), SecurityAlgorithms.Aes128KW, SecurityAlgorithms.Aes128CbcHmacSha256);
+        var utcNow = DateTime.UtcNow;
         var descriptor = new SecurityTokenDescriptor()
         {
             Audience = _siteSettings.JwtSettings.Audience,
             Issuer = _siteSettings.JwtSettings.Issuer,
-            IssuedAt = DateTime.Now,
-            Expires = DateTime.Now.AddMinutes(_siteSettings.JwtSettings.ExpirationMinutes),
-            NotBefore = DateTime.Now.AddMinutes(_siteSettings.JwtSettings.NotBeforeMinutes),
+            IssuedAt = utcNow,
+            Expires = utcNow.AddMinutes(_siteSettings.JwtSettings.ExpirationMinutes),
+            NotBefore = utcNow.AddMinutes(_siteSettings.JwtSettings.NotBeforeMinutes),
             Subject = new ClaimsIdentity(claims),
             SigningCredentials = signingCredentials,
             EncryptingCredentials = encryptingCredentials

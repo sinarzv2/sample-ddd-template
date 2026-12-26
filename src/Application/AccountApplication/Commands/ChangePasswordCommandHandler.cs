@@ -40,6 +40,8 @@ public class ChangePasswordCommandHandler : ICommandHandler<ChangePasswordComman
             return result;
         }
         cancellationToken.ThrowIfCancellationRequested();
+        // Identity saves the password change and refresh revocation in the same concurrency-checked write.
+        user.RevokeToken();
         var change = await _userManager.ChangePasswordAsync(user, request.CurrentPassword!, request.NewPassword!);
         if (!change.Succeeded)
         {

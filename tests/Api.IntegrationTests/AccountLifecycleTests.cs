@@ -1,7 +1,16 @@
 using System.Security.Claims;
+using System.Data.Common;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Application.AccountApplication.Commands;
+using Application.AccountApplication.Dtos;
 using Application.Common.Exceptions;
 using Common.Constant;
+using Common.Models;
 using Common.Resources.Messages;
 using Common.Utilities;
 using Domain.Aggregates.Identity;
@@ -14,6 +23,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -26,7 +36,9 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     private const string UserName = "disposable-user";
     private const string OldPassword = "Disposable_1";
     private const string NewPassword = "Disposable_2";
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly string _connectionString = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
+    private SqliteConnection _connection = null!;
+    private readonly ConcurrentSaves _concurrentSaves = new();
     private readonly TestingApiFactory _factory = new("Testing", new Dictionary<string, string?>
     {
         ["SiteSettings:IdentitySettings:PasswordRequireNonAlphanumic"] = "true"
@@ -36,13 +48,13 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        _connection = new SqliteConnection(_connectionString);
         await _connection.OpenAsync();
-        _connection.CreateFunction("NEWSEQUENTIALID", () => Guid.NewGuid().ToString().ToUpperInvariant());
-        _connection.CreateFunction("GETDATE", () => DateTime.UtcNow);
         _host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
-            services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(_connection));
+            services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(_connectionString)
+                .AddInterceptors(new SqliteFunctions(), _concurrentSaves));
             services.AddSingleton<INotificationHandler<UserPasswordChangedEvent>>(_recorder);
         }));
 
@@ -117,7 +129,155 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.Equal(Errors.InvalidRefreshToken.CleanString(), Assert.Single(deniedRefresh.Errors));
         Assert.Null(deniedLogin.Data);
         Assert.Null(deniedRefresh.Data);
-        Assert.True((await ReadUser()).RefreshToken.Token == refresh.RefreshToken);
+        Assert.True((await ReadUser()).RefreshToken?.IsValid(refresh.RefreshToken, DateTime.UtcNow));
+    }
+
+    [Fact]
+    public async Task Simultaneous_refreshes_from_independent_contexts_have_exactly_one_winner()
+    {
+        await RegisterWithRole();
+        var login = await Send(Login(OldPassword));
+        Assert.True(login.IsSuccess);
+        var refresh = Refresh(login.Data);
+
+        await using var first = _host.Services.CreateAsyncScope();
+        await using var second = _host.Services.CreateAsyncScope();
+        var firstDb = first.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var secondDb = second.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.NotSame(firstDb, secondDb);
+        Assert.NotSame(firstDb.Database.GetDbConnection(), secondDb.Database.GetDbConnection());
+
+        _concurrentSaves.Arm();
+        var results = await Task.WhenAll(
+            first.ServiceProvider.GetRequiredService<IMediator>().Send(refresh),
+            second.ServiceProvider.GetRequiredService<IMediator>().Send(refresh));
+
+        var winner = Assert.Single(results.Where(result => result.IsSuccess));
+        AssertRefreshRejected(Assert.Single(results.Where(result => !result.IsSuccess)));
+        AssertRefreshRejected(await Send(refresh));
+        Assert.True((await Send(Refresh(winner.Data))).IsSuccess);
+    }
+
+    [Fact]
+    public async Task Login_persists_only_the_digest_and_supersedes_the_previous_session()
+    {
+        await RegisterWithRole();
+        Assert.Null((await ReadUser()).RefreshToken);
+        var first = await Send(Login(OldPassword));
+        var second = await Send(Login(OldPassword));
+        Assert.True(first.IsSuccess);
+        Assert.True(second.IsSuccess);
+        AssertRefreshRejected(await Send(Refresh(first.Data)));
+
+        await using var command = _connection.CreateCommand();
+        command.CommandText = "SELECT * FROM Users";
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        var rawToken = second.Data.RefreshToken!;
+        var expectedDigest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
+        Assert.True(reader.GetString(reader.GetOrdinal("RefreshTokenDigest")) == expectedDigest);
+        var containsRawToken = Enumerable.Range(0, reader.FieldCount).Any(index =>
+            reader.GetValue(index) is string value && value.Contains(rawToken, StringComparison.Ordinal));
+        Assert.False(containsRawToken, "The user row contains a raw refresh token.");
+        Assert.Equal(DateTimeKind.Utc, (await ReadUser()).RefreshToken!.ExpiresAtUtc.Kind);
+    }
+
+    [Fact]
+    public async Task Refresh_uses_the_stable_user_id_after_a_username_change()
+    {
+        await RegisterWithRole();
+        var login = await Send(Login(OldPassword));
+        Assert.True(login.IsSuccess);
+        var user = await ReadUser();
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var account = await users.FindByIdAsync(user.Id.ToString());
+            Assert.True((await users.SetUserNameAsync(account!, "renamed-user")).Succeeded);
+        }
+
+        Assert.True((await Send(Refresh(login.Data))).IsSuccess);
+    }
+
+    [Fact]
+    public async Task Refresh_rejects_an_expired_session()
+    {
+        await RegisterWithRole();
+        var login = await Send(Login(OldPassword));
+        Assert.True(login.IsSuccess);
+        await using var scope = _host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE Users SET RefreshTokenExpiresAtUtc = {DateTime.UtcNow.AddMinutes(-1)}");
+
+        AssertRefreshRejected(await Send(Refresh(login.Data)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Password_change_and_revoke_clear_the_refresh_session(bool changePassword)
+    {
+        await RegisterWithRole();
+        var login = await Send(Login(OldPassword));
+        Assert.True(login.IsSuccess);
+        var user = await ReadUser();
+        if (changePassword)
+        {
+            Assert.False(await ChangePassword(user, "Wrong_123", NewPassword));
+            Assert.True((await ReadUser()).RefreshToken?.IsValid(login.Data.RefreshToken!, DateTime.UtcNow));
+            Assert.True(await ChangePassword(user, OldPassword, NewPassword));
+        }
+        else
+        {
+            Assert.True((await Send(new RevokeTokenCommand(user.Id))).IsSuccess);
+        }
+
+        Assert.Null((await ReadUser()).RefreshToken);
+        AssertRefreshRejected(await Send(Refresh(login.Data)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Previously_issued_access_token_can_still_authenticate_after_password_change_or_revoke(bool changePassword)
+    {
+        await RegisterWithRole();
+        var login = await Send(Login(OldPassword));
+        Assert.True(login.IsSuccess);
+        var user = await ReadUser();
+        if (changePassword)
+            Assert.True(await ChangePassword(user, OldPassword, NewPassword));
+        else
+            Assert.True((await Send(new RevokeTokenCommand(user.Id))).IsSuccess);
+
+        using var client = _host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Data.AccessToken);
+        using var response = await client.PostAsJsonAsync("/api/v1/Account/ChangePassword", new
+        {
+            CurrentPassword = "Wrong_123",
+            NewPassword,
+            ConfirmNewPassword = NewPassword
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(Errors.InvalidCurrentPassword.CleanString(), body.GetProperty("errors")[0].GetString());
+    }
+
+    private static RefreshTokenCommand Refresh(TokenDto token) => new()
+    {
+        AccessToken = token.AccessToken,
+        RefreshToken = token.RefreshToken!
+    };
+
+    private static void AssertRefreshRejected(FluentResult<TokenDto> result)
+    {
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.Data);
+        Assert.Equal(Errors.InvalidRefreshToken.CleanString(), Assert.Single(result.Errors));
     }
 
     [Fact]
@@ -242,6 +402,39 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Gender = 1,
         BirthDate = new DateTime(1995, 1, 2)
     };
+
+    private sealed class SqliteFunctions : DbConnectionInterceptor
+    {
+        public override Task ConnectionOpenedAsync(DbConnection connection, ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            var sqlite = (SqliteConnection)connection;
+            sqlite.CreateFunction("NEWSEQUENTIALID", () => Guid.NewGuid().ToString().ToUpperInvariant());
+            sqlite.CreateFunction("GETDATE", () => DateTime.UtcNow);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ConcurrentSaves : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource _bothReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _remaining;
+
+        public void Arm() => _remaining = 2;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Volatile.Read(ref _remaining) > 0)
+            {
+                if (Interlocked.Decrement(ref _remaining) == 0)
+                    _bothReady.SetResult();
+                await _bothReady.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+
+            return result;
+        }
+    }
 
     private sealed class PasswordChangeRecorder : INotificationHandler<UserPasswordChangedEvent>
     {
