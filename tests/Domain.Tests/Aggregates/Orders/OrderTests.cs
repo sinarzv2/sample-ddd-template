@@ -74,6 +74,31 @@ public class OrderTests
     }
 
     [Fact]
+    public void Collections_PreventExternalMutationAndReflectRootOperations()
+    {
+        var order = Order.Create();
+        var items = order.Items;
+        var payments = order.Payments;
+        var amount = Price.Create(500).Data;
+
+        var added = order.AddItem(CreateProduct(Guid.NewGuid()), Count.Create(1).Data);
+        var first = order.BeginPayment(amount);
+        var second = order.BeginPayment(amount);
+
+        Assert.True(added.IsSuccess);
+        Assert.True(first.IsSuccess);
+        Assert.True(second.IsSuccess);
+        Assert.Same(added.Data, Assert.Single(items));
+        Assert.Collection(payments, payment => Assert.Same(first.Data, payment),
+            payment => Assert.Same(second.Data, payment));
+        Assert.Throws<NotSupportedException>(() => ((IList<Item>)items).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<Payment>)payments).RemoveAt(0));
+        Assert.Single(order.Items);
+        Assert.Equal(2, order.Payments.Count);
+        Assert.False(order.IsPaid);
+    }
+
+    [Fact]
     public void BeginPayment_NullAmount_KeepsExistingPayment()
     {
         var order = Order.Create();

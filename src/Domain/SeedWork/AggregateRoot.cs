@@ -7,13 +7,14 @@ public abstract class AggregateRoot : Entity, IAggregateRoot
     protected AggregateRoot()
     {
         _domainEvents = new List<IDomainEvent>();
+        DomainEvents = _domainEvents.AsReadOnly();
     }
 
     [JsonIgnore]
     private readonly List<IDomainEvent> _domainEvents;
 
     [JsonIgnore]
-    public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents;
+    public IReadOnlyList<IDomainEvent> DomainEvents { get; }
 
     protected void RaiseDomainEvent(IDomainEvent? domainEvent)
     {

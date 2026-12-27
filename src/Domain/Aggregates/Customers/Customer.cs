@@ -9,6 +9,7 @@ public class Customer : AggregateRoot
     protected Customer()
     {
         _relations = new List<Relation>();
+        Relations = _relations.AsReadOnly();
     }
 
     public Customer(FullName fullName, EmailAddress emailAddress, NationalCode nationalCode) : this()
@@ -27,7 +28,7 @@ public class Customer : AggregateRoot
 
     private readonly List<Relation> _relations;
 
-    public virtual IReadOnlyList<Relation> Relations => _relations;
+    public virtual IReadOnlyList<Relation> Relations { get; }
 
 
     public void AssignToCompany(Company company)
@@ -37,7 +38,8 @@ public class Customer : AggregateRoot
             throw new ArgumentNullException(paramName: nameof(company));
         }
 
-        var hasAny = _relations.Any(current => current.Company == company);
+        var hasAny = _relations.Any(current => ReferenceEquals(current.Company, company) ||
+            (!company.IsTransient() && current.Company.Id == company.Id));
 
         if (hasAny)
         {

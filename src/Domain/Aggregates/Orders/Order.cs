@@ -11,8 +11,10 @@ public class Order : AggregateRoot
     private Order()
     {
         _items = new List<Item>();
+        Items = _items.AsReadOnly();
 
         _payments = new List<Payment>();
+        Payments = _payments.AsReadOnly();
     }
 
     public static Order Create() => new();
@@ -21,11 +23,11 @@ public class Order : AggregateRoot
 
     private readonly List<Item> _items;
 
-    public virtual IReadOnlyList<Item> Items => _items;
+    public virtual IReadOnlyList<Item> Items { get; }
 
     private readonly List<Payment> _payments;
 
-    public virtual IReadOnlyList<Payment> Payments => _payments;
+    public virtual IReadOnlyList<Payment> Payments { get; }
 
     public FluentResult<Item> AddItem(Product product, Count count)
     {
