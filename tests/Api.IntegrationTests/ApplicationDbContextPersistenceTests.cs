@@ -3,6 +3,7 @@ using Domain.Aggregates.Identity;
 using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Core;
+using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistance;
 using MediatR;
 using Microsoft.Data.SqlClient;
@@ -25,9 +26,12 @@ public sealed class ApplicationDbContextPersistenceTests
         using var db = CreateContext(options);
         string[] fields = { "CreatedDate", "CreatedBy", "UpdatedDate", "UpdatedBy" };
 
+        string[] identityTables = { "Users", "Roles", "UserClaims", "RoleClaims", "UserRoles", "UserLogins", "UserTokens" };
+        Assert.Null(db.Model.FindEntityType(typeof(User)));
+        Assert.Null(db.Model.FindEntityType(typeof(Role)));
         Assert.All(db.Model.GetEntityTypes(), entity =>
         {
-            var audited = typeof(IEntity).IsAssignableFrom(entity.ClrType);
+            var audited = typeof(IEntity).IsAssignableFrom(entity.ClrType) || identityTables.Contains(entity.GetTableName());
             Assert.All(fields, field => Assert.Equal(audited, entity.FindProperty(field) is not null));
         });
 
@@ -36,12 +40,18 @@ public sealed class ApplicationDbContextPersistenceTests
             "20230806105228_init", "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions"
         }, db.Database.GetMigrations());
 
-        var snapshot = db.GetService<IMigrationsAssembly>().ModelSnapshot!;
-        var snapshotModel = db.GetService<IModelRuntimeInitializer>().Initialize(snapshot.Model, designTime: true);
+        var migrations = db.GetService<IMigrationsAssembly>();
+        var snapshot = migrations.ModelSnapshot!;
+        var previous = migrations.CreateMigration(migrations.Migrations["20261226170318_ProtectRefreshSessions"],
+            db.Database.ProviderName!);
+        var initializer = db.GetService<IModelRuntimeInitializer>();
         var current = db.GetService<IDesignTimeModel>().Model;
-        var differences = db.GetService<IMigrationsModelDiffer>()
-            .GetDifferences(snapshotModel.GetRelationalModel(), current.GetRelationalModel());
-        Assert.Empty(differences);
+        var differ = db.GetService<IMigrationsModelDiffer>();
+        foreach (var model in new[] { snapshot.Model, previous.TargetModel })
+        {
+            var baseline = initializer.Initialize(model, designTime: true);
+            Assert.Empty(differ.GetDifferences(baseline.GetRelationalModel(), current.GetRelationalModel()));
+        }
     }
 
     [PersistenceSqlServerFact]
@@ -99,9 +109,10 @@ public sealed class ApplicationDbContextPersistenceTests
         var publisher = new Mock<IPublisher>();
         await using var db = CreateContext(options, publisher.Object);
         var user = NewUser();
-        user.UserName = new string('x', 21);
         var notification = user.RaisePasswordChangedEvent();
-        db.Users.Add(user);
+        var record = NewRecord(user);
+        record.UserName = new string('x', 21);
+        db.Users.Add(record);
 
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         publisher.Verify(p => p.Publish(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -109,7 +120,7 @@ public sealed class ApplicationDbContextPersistenceTests
         await using var reader = CreateContext(options);
         Assert.Empty(await reader.Users.ToListAsync());
 
-        user.UserName = "valid-user";
+        record.UserName = "valid-user";
         Assert.True(await db.SaveChangesAsync() > 0);
         Assert.Equal(0, await db.SaveChangesAsync());
         publisher.Verify(p => p.Publish((object)notification, CancellationToken.None), Times.Once);
@@ -123,17 +134,18 @@ public sealed class ApplicationDbContextPersistenceTests
         var user = NewUser();
         var failed = user.RaisePasswordChangedEvent();
         var next = user.RaisePasswordChangedEvent();
+        var record = NewRecord(user);
         var committedRowSeen = false;
         var publisher = new Mock<IPublisher>();
         publisher.Setup(p => p.Publish((object)failed, CancellationToken.None)).Returns(async () =>
         {
             await using var reader = CreateContext(options);
-            committedRowSeen = await reader.Users.AnyAsync(saved => saved.Id == user.Id).ConfigureAwait(false);
+            committedRowSeen = await reader.Users.AnyAsync(saved => saved.Id == record.Id).ConfigureAwait(false);
             throw new InvalidOperationException("Test notification handler failed.");
         });
         var logger = new Mock<ILogger<ApplicationDbContext>>();
         await using var db = CreateContext(options, publisher.Object, logger.Object);
-        db.Users.Add(user);
+        db.Users.Add(record);
 
         Assert.True(db.SaveChanges() > 0);
         Assert.True(committedRowSeen);
@@ -156,13 +168,14 @@ public sealed class ApplicationDbContextPersistenceTests
         var discarded = rolledBack.RaisePasswordChangedEvent();
         await db.ExecuteInTransactionAsync(async () =>
         {
-            db.Users.Add(rolledBack);
+            db.Users.Add(NewRecord(rolledBack));
             await db.SaveChangesAsync();
             return false;
         }, commit => commit, CancellationToken.None);
 
         var committed = NewUser();
         var published = committed.RaisePasswordChangedEvent();
+        var record = NewRecord(committed);
         string? nameAtPublication = null;
         publisher.Setup(p => p.Publish((object)published, CancellationToken.None)).Returns(async () =>
         {
@@ -172,9 +185,9 @@ public sealed class ApplicationDbContextPersistenceTests
         });
         Assert.True(await db.ExecuteInTransactionAsync(async () =>
         {
-            db.Users.Add(committed);
+            db.Users.Add(record);
             await db.SaveChangesAsync();
-            committed.UserName = "updated-user";
+            record.UserName = "updated-user";
             await db.SaveChangesAsync();
             publisher.Verify(p => p.Publish(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
             return true;
@@ -185,7 +198,7 @@ public sealed class ApplicationDbContextPersistenceTests
         publisher.Verify(p => p.Publish((object)published, CancellationToken.None), Times.Once);
         publisher.Verify(p => p.Publish((object)discarded, CancellationToken.None), Times.Never);
         await using var check = CreateContext(options);
-        Assert.Equal(committed.Id, (await check.Users.SingleAsync()).Id);
+        Assert.Equal(record.Id, (await check.Users.SingleAsync()).Id);
     });
 
     private static ApplicationDbContext CreateContext(DbContextOptions options, IPublisher? publisher = null,
@@ -197,8 +210,14 @@ public sealed class ApplicationDbContextPersistenceTests
         var result = User.Create("sample-user", "Sample_Test1", "sample@example.test",
             "09120000000", 1, "Sample", "User", new DateTime(1995, 1, 2));
         Assert.True(result.IsSuccess, string.Join(", ", result.Errors));
-        result.Data.PasswordHash = "test-only-password-hash";
         return result.Data;
+    }
+
+    private static IdentityUserRecord NewRecord(User user)
+    {
+        var record = IdentityUserRecord.FromDomain(user);
+        record.PasswordHash = "test-only-password-hash";
+        return record;
     }
 
     private sealed class TestCurrentUser : ICurrentUser

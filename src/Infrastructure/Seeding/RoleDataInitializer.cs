@@ -1,14 +1,15 @@
 using Common.Constant;
 using Domain.Aggregates.Identity;
+using Infrastructure.Identity.Persistence;
 using Microsoft.AspNetCore.Identity;
 
 namespace Infrastructure.Seeding;
 
 public sealed class RoleDataInitializer
 {
-    private readonly RoleManager<Role> _roles;
+    private readonly RoleManager<IdentityRoleRecord> _roles;
 
-    public RoleDataInitializer(RoleManager<Role> roles) => _roles = roles;
+    public RoleDataInitializer(RoleManager<IdentityRoleRecord> roles) => _roles = roles;
 
     public async Task InitializeDataAsync()
     {
@@ -18,7 +19,7 @@ public sealed class RoleDataInitializer
                 continue;
 
             var role = Role.Create(roleName);
-            if (!role.IsSuccess || !(await _roles.CreateAsync(role.Data)).Succeeded)
+            if (!role.IsSuccess || !(await _roles.CreateAsync(IdentityRoleRecord.FromDomain(role.Data))).Succeeded)
                 throw new DataInitializationException($"Could not create the required {roleName} role.");
         }
     }

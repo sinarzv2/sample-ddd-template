@@ -1,11 +1,10 @@
 ﻿using Common.Models;
 using Domain.SeedWork;
 using Domain.SharedKernel.ValueObjects;
-using Microsoft.AspNetCore.Identity;
 
 namespace Domain.Aggregates.Identity;
 
-public sealed class Role : IdentityRole<Guid>, IEntity
+public sealed class Role : IEntity
 {
 
 
@@ -30,13 +29,11 @@ public sealed class Role : IdentityRole<Guid>, IEntity
 
     }
 
-    private Role()
-    {
-    }
-    private Role(Name name) : this()
+    private Role(Name name)
     {
         Name = name.Value;
-        NormalizedName = name.Value.ToUpper();
     }
 
+    public Guid Id { get; }
+    public string Name { get; }
 }

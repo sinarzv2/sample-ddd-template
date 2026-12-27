@@ -12,6 +12,7 @@ using Application.Abstractions;
 using Common.Constant;
 using Common.Models;
 using Domain.Aggregates.Identity;
+using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistance;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
@@ -65,17 +66,17 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await using var scope = _first.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await db.Database.MigrateAsync();
-        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
-        Assert.True((await roles.CreateAsync(Role.Create("Weather").Data)).Succeeded);
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
+        Assert.True((await roles.CreateAsync(IdentityRoleRecord.FromDomain(Role.Create("Weather").Data))).Succeeded);
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
         var candidate = User.Create(UserName, "Sample_Test1", "permission@example.test", "09120000000",
             1, "Permission", "Test", new DateTime(1995, 1, 2));
         Assert.True(candidate.IsSuccess, string.Join(", ", candidate.Errors));
-        var user = candidate.Data;
+        var user = IdentityUserRecord.FromDomain(candidate.Data);
         var result = await users.CreateAsync(user, "Sample_Test1");
         Assert.True(result.Succeeded, string.Join(", ", result.Errors.Select(error => error.Description)));
         _userId = user.Id;
-        _token = (await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().GenerateAsync(user)).AccessToken;
+        _token = (await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().GenerateAsync(user.ToDomain())).AccessToken;
         _client = CreateClient(_first);
         _other = CreateClient(_second);
     }
@@ -135,10 +136,10 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         var tokenMode = CreateHost(useTokenClaim: true);
         using var client = CreateClient(tokenMode);
         await using var scope = tokenMode.Services.CreateAsyncScope();
-        var user = (await scope.ServiceProvider.GetRequiredService<UserManager<User>>().FindByNameAsync(UserName))!;
+        var user = (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>().FindByNameAsync(UserName))!;
         var tokens = scope.ServiceProvider.GetRequiredService<ITokenIssuer>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            (await tokens.GenerateAsync(user)).AccessToken);
+            (await tokens.GenerateAsync(user.ToDomain())).AccessToken);
         await ChangeUser(_second, (users, current) => users.RemoveClaimAsync(current, WeatherClaim));
 
         var before = _sql.Snapshot;
@@ -148,7 +149,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(redisBefore, await RedisScriptCalls());
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            (await tokens.GenerateAsync(user)).AccessToken);
+            (await tokens.GenerateAsync(user.ToDomain())).AccessToken);
         await Check(client, HttpStatusCode.Forbidden);
     }
 
@@ -165,7 +166,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await using (var scope = _second.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
             await using var transaction = await db.Database.BeginTransactionAsync();
             var user = (await users.FindByIdAsync(_userId.ToString()))!;
             Assert.True((await users.AddToRoleAsync(user, "Weather")).Succeeded);
@@ -182,7 +183,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await using (var scope = _second.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
             await using var transaction = await db.Database.BeginTransactionAsync();
             var user = (await users.FindByIdAsync(_userId.ToString()))!;
             Assert.True((await users.RemoveFromRoleAsync(user, "Weather")).Succeeded);
@@ -346,18 +347,18 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(expected, response.StatusCode);
     }
 
-    private async Task ChangeUser(WebApplicationFactory<Program> host, Func<UserManager<User>, User, Task<IdentityResult>> change)
+    private async Task ChangeUser(WebApplicationFactory<Program> host, Func<UserManager<IdentityUserRecord>, IdentityUserRecord, Task<IdentityResult>> change)
     {
         await using var scope = host.Services.CreateAsyncScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
         var user = (await users.FindByIdAsync(_userId.ToString()))!;
         Assert.True((await change(users, user)).Succeeded);
     }
 
-    private async Task ChangeRole(Func<RoleManager<Role>, Role, Task<IdentityResult>> change)
+    private async Task ChangeRole(Func<RoleManager<IdentityRoleRecord>, IdentityRoleRecord, Task<IdentityResult>> change)
     {
         await using var scope = _second.Services.CreateAsyncScope();
-        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
         var role = (await roles.FindByNameAsync("Weather"))!;
         Assert.True((await change(roles, role)).Succeeded);
     }

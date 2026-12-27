@@ -16,6 +16,7 @@ using Common.Resources.Messages;
 using Common.Utilities;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.Events;
+using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistance;
 using MediatR;
 using Microsoft.AspNetCore.Http;
@@ -99,8 +100,8 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         await RegisterWithRole();
 
         await using var scope = host.Services.CreateAsyncScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
         var user = (await users.FindByNameAsync(UserName))!;
         var role = (await roles.FindByNameAsync(ConstantRoles.User))!;
         Assert.True((await roles.AddClaimAsync(role, claim)).Succeeded);
@@ -143,7 +144,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         async Task<string> IssueAccessToken()
         {
-            var token = await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().GenerateAsync(user);
+            var token = await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().GenerateAsync(user.ToDomain());
             return token.AccessToken;
         }
 
@@ -174,7 +175,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         await RegisterWithRole();
         await using var retryScope = _host.Services.CreateAsyncScope();
-        var users = retryScope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var users = retryScope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
         var user = await users.FindByNameAsync(UserName);
         Assert.NotNull(user);
         Assert.True(await users.IsInRoleAsync(user, ConstantRoles.User));
@@ -219,7 +220,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.Equal(Errors.InvalidRefreshToken.CleanString(), Assert.Single(deniedRefresh.Errors));
         Assert.Null(deniedLogin.Data);
         Assert.Null(deniedRefresh.Data);
-        Assert.True((await ReadUser()).RefreshToken?.IsValid(refresh.RefreshToken, DateTime.UtcNow));
+        Assert.True((await ReadUser()).ToDomain().RefreshToken?.IsValid(refresh.RefreshToken, DateTime.UtcNow));
     }
 
     [Fact]
@@ -252,7 +253,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     public async Task Login_persists_only_the_digest_and_supersedes_the_previous_session()
     {
         await RegisterWithRole();
-        Assert.Null((await ReadUser()).RefreshToken);
+        Assert.Null((await ReadUser()).ToDomain().RefreshToken);
         var first = await Send(Login(OldPassword));
         var second = await Send(Login(OldPassword));
         Assert.True(first.IsSuccess);
@@ -269,7 +270,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         var containsRawToken = Enumerable.Range(0, reader.FieldCount).Any(index =>
             reader.GetValue(index) is string value && value.Contains(rawToken, StringComparison.Ordinal));
         Assert.False(containsRawToken, "The user row contains a raw refresh token.");
-        Assert.Equal(DateTimeKind.Utc, (await ReadUser()).RefreshToken!.ExpiresAtUtc.Kind);
+        Assert.Equal(DateTimeKind.Utc, (await ReadUser()).ToDomain().RefreshToken!.ExpiresAtUtc.Kind);
     }
 
     [Fact]
@@ -281,7 +282,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         var user = await ReadUser();
         await using (var scope = _host.Services.CreateAsyncScope())
         {
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
             var account = await users.FindByIdAsync(user.Id.ToString());
             Assert.True((await users.SetUserNameAsync(account!, "renamed-user")).Succeeded);
         }
@@ -315,7 +316,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         if (changePassword)
         {
             Assert.False(await ChangePassword(user, "Wrong_123", NewPassword));
-            Assert.True((await ReadUser()).RefreshToken?.IsValid(login.Data.RefreshToken!, DateTime.UtcNow));
+            Assert.True((await ReadUser()).ToDomain().RefreshToken?.IsValid(login.Data.RefreshToken!, DateTime.UtcNow));
             Assert.True(await ChangePassword(user, OldPassword, NewPassword));
         }
         else
@@ -323,7 +324,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             Assert.True((await Send(new RevokeTokenCommand(user.Id))).IsSuccess);
         }
 
-        Assert.Null((await ReadUser()).RefreshToken);
+        Assert.Null((await ReadUser()).ToDomain().RefreshToken);
         AssertRefreshRejected(await Send(Refresh(login.Data)));
     }
 
@@ -375,7 +376,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     {
         await RegisterWithRole();
         await using var scope = _host.Services.CreateAsyncScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
         var maxAttempts = users.Options.Lockout.MaxFailedAccessAttempts;
 
         Assert.False((await Send(Login("Wrong_123"))).IsSuccess);
@@ -442,11 +443,11 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.True(await ChangePassword(user, OldPassword, NewPassword));
 
         var notification = Assert.IsType<UserPasswordChangedEvent>(_recorder.LastNotification);
-        Assert.Equal(user.FullName, notification.FullName);
+        Assert.Equal(user.ToDomain().FullName, notification.FullName);
         Assert.Equal(user.Email, notification.EmailAddress);
     }
 
-    private async Task<bool> ChangePassword(User user, string currentPassword, string newPassword)
+    private async Task<bool> ChangePassword(IdentityUserRecord user, string currentPassword, string newPassword)
     {
         await using var scope = _host.Services.CreateAsyncScope();
         var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
@@ -476,12 +477,12 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     private async Task RegisterWithRole()
     {
         await using var scope = _host.Services.CreateAsyncScope();
-        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<Role>>();
-        Assert.True((await roles.CreateAsync(Role.Create(ConstantRoles.User).Data)).Succeeded);
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
+        Assert.True((await roles.CreateAsync(IdentityRoleRecord.FromDomain(Role.Create(ConstantRoles.User).Data))).Succeeded);
         Assert.True((await Send(Register())).IsSuccess);
     }
 
-    private async Task<User> ReadUser()
+    private async Task<IdentityUserRecord> ReadUser()
     {
         await using var scope = _host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();

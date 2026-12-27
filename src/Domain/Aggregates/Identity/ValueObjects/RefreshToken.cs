@@ -26,6 +26,9 @@ public sealed class RefreshToken : ValueObject
         return (new RefreshToken(digest, utcNow.AddDays(ExpirationRefreshTimeDays)), token);
     }
 
+    public static RefreshToken Rehydrate(string digest, DateTime expiresAtUtc) =>
+        new(digest, DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc));
+
     public bool IsValid(string? token, DateTime utcNow)
     {
         return token?.Length == TokenLength && utcNow < ExpiresAtUtc &&

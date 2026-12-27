@@ -1,15 +1,16 @@
 using Common.Constant;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
+using Infrastructure.Identity.Persistence;
 using Microsoft.AspNetCore.Identity;
 
 namespace Infrastructure.Seeding;
 
 public sealed class UserDataInitializer
 {
-    private readonly UserManager<User> _users;
+    private readonly UserManager<IdentityUserRecord> _users;
 
-    public UserDataInitializer(UserManager<User> users) => _users = users;
+    public UserDataInitializer(UserManager<IdentityUserRecord> users) => _users = users;
 
     public static User CreateCandidate(string? username, string? password, string? email, string? phoneNumber,
         int? gender, string? firstName, string? lastName, DateTime? birthDate)
@@ -42,11 +43,12 @@ public sealed class UserDataInitializer
                 "BootstrapAdmin:Username already belongs to an account that requires manual review. Choose a new username or review the existing account.");
         }
 
-        if (!(await _users.CreateAsync(candidate, password)).Succeeded)
+        var record = IdentityUserRecord.FromDomain(candidate);
+        if (!(await _users.CreateAsync(record, password)).Succeeded)
             throw new DataInitializationException(
                 "Identity rejected the admin account. Check BootstrapAdmin:Email and the configured Identity username and password policies.");
 
-        if (!(await _users.AddToRoleAsync(candidate, ConstantRoles.Admin)).Succeeded)
+        if (!(await _users.AddToRoleAsync(record, ConstantRoles.Admin)).Succeeded)
             throw new DataInitializationException("Could not assign the Admin role.");
     }
 }

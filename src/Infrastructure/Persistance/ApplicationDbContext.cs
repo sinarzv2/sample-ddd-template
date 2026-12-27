@@ -1,10 +1,10 @@
-﻿using System.Transactions;
+using System.Transactions;
 using IsolationLevel = System.Data.IsolationLevel;
 using Domain.Aggregates.Cities;
 using Domain.Aggregates.DiscountCoupons;
-using Domain.Aggregates.Identity;
 using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
+using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistance.Configuration.IdentityConfiguration;
 using MediatR;
 using Application.Abstractions;
@@ -16,7 +16,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Infrastructure.Persistance;
 
-public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClaim, UserRole, UserLogin, RoleClaim, UserToken>
+public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, IdentityRoleRecord, Guid,
+    UserClaimRecord, UserRoleRecord, UserLoginRecord, RoleClaimRecord, UserTokenRecord>
 {
     private readonly ICurrentUser _currentUser;
 
@@ -45,7 +46,8 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(UserConfig).Assembly);
 
         var entityTypes = modelBuilder.Model.GetEntityTypes()
-            .Where(entityType => typeof(IEntity).IsAssignableFrom(entityType.ClrType))
+            .Where(entityType => typeof(IEntity).IsAssignableFrom(entityType.ClrType) ||
+                                 typeof(IAuditedIdentityRecord).IsAssignableFrom(entityType.ClrType))
             .ToArray();
 
         foreach (var entityType in entityTypes)
@@ -126,7 +128,14 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
     {
         ChangeTracker.DetectChanges();
         var entries = ChangeTracker.Entries().ToArray();
-        var events = entries.Select(entry => entry.Entity).OfType<IAggregateRoot>()
+        var events = entries.Select(entry => entry.Entity switch
+            {
+                IdentityUserRecord user when entry.State is EntityState.Added or EntityState.Modified =>
+                    user.DomainEventSource,
+                IAggregateRoot root => root,
+                _ => null
+            })
+            .OfType<IAggregateRoot>()
             .SelectMany(root => root.DomainEvents.Select(domainEvent => (Root: root, Event: domainEvent)))
             .ToArray();
 
@@ -150,7 +159,7 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
                 continue;
             }
 
-            if (entry.Entity is not IEntity)
+            if (entry.Entity is not (IEntity or IAuditedIdentityRecord))
                 continue;
 
             entry.Property("UpdatedDate").CurrentValue = now;

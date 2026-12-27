@@ -4,6 +4,7 @@ using Common.Constant;
 using Common.Models;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
+using Infrastructure.Identity.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -15,9 +16,9 @@ namespace Infrastructure.Identity;
 
 internal sealed class JwtService : ITokenIssuer
 {
-    private readonly SignInManager<User> _signInManager;
+    private readonly SignInManager<IdentityUserRecord> _signInManager;
     private readonly SiteSettings _siteSettings;
-    public JwtService(IOptionsSnapshot<SiteSettings> siteSetting, SignInManager<User> signInManager)
+    public JwtService(IOptionsSnapshot<SiteSettings> siteSetting, SignInManager<IdentityUserRecord> signInManager)
     {
         _signInManager = signInManager;
         _siteSettings = siteSetting.Value;
@@ -93,7 +94,9 @@ internal sealed class JwtService : ITokenIssuer
 
     private async Task<IEnumerable<Claim>> GetClaimsAsync(User user)
     {
-        var result = await _signInManager.ClaimsFactory.CreateAsync(user);
+        var record = await _signInManager.UserManager.FindByIdAsync(user.Id.ToString())
+            ?? throw new InvalidOperationException("The account must exist before issuing a token.");
+        var result = await _signInManager.ClaimsFactory.CreateAsync(record);
         return _siteSettings.UseTokenClaim ? result.Claims :
             result.Claims.Where(d => d.Type != ConstantClaim.Permission && d.Type != ClaimTypes.Role);
     }

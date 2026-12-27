@@ -1,67 +1,23 @@
-﻿using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
+using Domain.SharedKernel.Enumerations;
 using Domain.SharedKernel.ValueObjects;
+using Infrastructure.Identity.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infrastructure.Persistance.Configuration.IdentityConfiguration;
 
-class UserConfig : IEntityTypeConfiguration<User>
+internal sealed class UserConfig : IEntityTypeConfiguration<IdentityUserRecord>
 {
-    public void Configure(EntityTypeBuilder<User> builder)
+    public void Configure(EntityTypeBuilder<IdentityUserRecord> builder)
     {
-        builder.Property(p => p.Id).HasDefaultValueSql("NEWSEQUENTIALID()");
-        builder.Property(p => p.UserName).IsRequired().HasMaxLength(Username.MaxLength);
-        builder.Property(p => p.PasswordHash).IsRequired().HasMaxLength(500);
-           
         builder.ToTable("Users");
-
-        builder
-            .Property(u => u.BirthDate)
-            .HasColumnName(nameof(User.BirthDate))
-            .IsRequired()
-            .UsePropertyAccessMode(PropertyAccessMode.Field)
-            .HasConversion(birthDate => birthDate.Value, value => BirthDate.Create(value).Data);
-
-
-        builder.OwnsOne(p => p.FullName, p =>
-        {
-            p.HasOne(pp => pp.Gender)
-                .WithMany()
-                .HasForeignKey("GenderId")
-                .IsRequired();
-
-            p.Property<int>("GenderId")
-                .HasColumnName("GenderId")
-                .IsRequired()
-                .UsePropertyAccessMode(PropertyAccessMode.Field);
-
-            p.Property(d => d.FirstName)
-                .HasColumnName(nameof(FullName.FirstName))
-                .IsRequired()
-                .HasMaxLength(FirstName.MaxLength)
-                .UsePropertyAccessMode(PropertyAccessMode.Field)
-                .HasConversion(lastName => lastName.Value, value => FirstName.Create(value).Data);
-
-            p.Property(pp => pp.LastName)
-                .IsRequired()
-                .UsePropertyAccessMode(PropertyAccessMode.Field)
-                .HasColumnName(nameof(FullName.LastName))
-                .HasMaxLength(LastName.MaxLength)
-                .HasConversion(lastName => lastName.Value, value => LastName.Create(value).Data);
-        });
-
-        builder.OwnsOne(p => p.RefreshToken, p =>
-        {
-            p.Property(d => d.Digest)
-                .HasColumnName("RefreshTokenDigest")
-                .IsRequired()
-                .IsUnicode(false)
-                .HasMaxLength(RefreshToken.DigestLength);
-
-            p.Property(d => d.ExpiresAtUtc)
-                .HasColumnName("RefreshTokenExpiresAtUtc")
-                .HasConversion(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
-        });
+        builder.Property(user => user.Id).HasDefaultValueSql("NEWSEQUENTIALID()");
+        builder.Property(user => user.UserName).IsRequired().HasMaxLength(Username.MaxLength);
+        builder.Property(user => user.PasswordHash).IsRequired().HasMaxLength(500);
+        builder.Property(user => user.FirstName).IsRequired().HasMaxLength(FirstName.MaxLength);
+        builder.Property(user => user.LastName).IsRequired().HasMaxLength(LastName.MaxLength);
+        builder.HasOne<Gender>().WithMany().HasForeignKey(user => user.GenderId).IsRequired();
+        builder.Property(user => user.RefreshTokenDigest).IsUnicode(false).HasMaxLength(RefreshToken.DigestLength);
     }
 }

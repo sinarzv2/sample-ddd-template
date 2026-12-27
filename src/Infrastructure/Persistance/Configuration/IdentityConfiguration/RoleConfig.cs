@@ -1,13 +1,13 @@
-﻿using Domain.Aggregates.Identity;
+using Infrastructure.Identity.Persistence;
 using Domain.SharedKernel.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infrastructure.Persistance.Configuration.IdentityConfiguration;
 
-public class RoleConfig : IEntityTypeConfiguration<Role>
+public class RoleConfig : IEntityTypeConfiguration<IdentityRoleRecord>
 {
-    public void Configure(EntityTypeBuilder<Role> builder)
+    public void Configure(EntityTypeBuilder<IdentityRoleRecord> builder)
     {
         builder.Property(p => p.Id).HasDefaultValueSql("NEWSEQUENTIALID()");
         builder.Property(p => p.Name).IsRequired().HasMaxLength(Name.MaxLength);

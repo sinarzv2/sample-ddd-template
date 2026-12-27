@@ -1,7 +1,7 @@
 using Application.Abstractions;
 using Common.Models;
-using Domain.Aggregates.Identity;
 using Infrastructure.Identity;
+using Infrastructure.Identity.Persistence;
 using Infrastructure.Permissions;
 using Infrastructure.Persistance;
 using Infrastructure.Seeding;
@@ -11,7 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
-using Role = Domain.Aggregates.Identity.Role;
 
 namespace Infrastructure;
 
@@ -30,7 +29,7 @@ public static class DependencyInjection
 
     public static void AddInfrastructureIdentity(this IServiceCollection services, IdentitySettings settings)
     {
-        services.AddIdentity<User, Role>(options =>
+        services.AddIdentity<IdentityUserRecord, IdentityRoleRecord>(options =>
             {
                 options.Password.RequireDigit = settings.PasswordRequireDigit;
                 options.Password.RequiredLength = settings.PasswordRequiredLength;

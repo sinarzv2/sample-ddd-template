@@ -1,7 +1,7 @@
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Transactions;
-using Domain.Aggregates.Identity;
+using Infrastructure.Identity.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -59,19 +59,19 @@ public sealed class PermissionChangeInterceptor : SaveChangesInterceptor
 
             switch (entry.Entity)
             {
-                case RoleClaim:
-                case Role when entry.State == EntityState.Deleted:
+                case RoleClaimRecord:
+                case IdentityRoleRecord when entry.State == EntityState.Deleted:
                     changes.AllUsers = true;
                     break;
-                case UserClaim claim:
+                case UserClaimRecord claim:
                     changes.UserIds.Add(claim.UserId);
                     if (entry.State == EntityState.Modified)
-                        changes.UserIds.Add(entry.OriginalValues.GetValue<Guid>(nameof(UserClaim.UserId)));
+                        changes.UserIds.Add(entry.OriginalValues.GetValue<Guid>(nameof(UserClaimRecord.UserId)));
                     break;
-                case UserRole membership:
+                case UserRoleRecord membership:
                     changes.UserIds.Add(membership.UserId);
                     break;
-                case User user when entry.State == EntityState.Deleted:
+                case IdentityUserRecord user when entry.State == EntityState.Deleted:
                     changes.UserIds.Add(user.Id);
                     break;
             }

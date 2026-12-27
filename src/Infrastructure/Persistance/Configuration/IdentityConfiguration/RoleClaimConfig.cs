@@ -1,12 +1,12 @@
-﻿using Domain.Aggregates.Identity;
+using Infrastructure.Identity.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infrastructure.Persistance.Configuration.IdentityConfiguration;
 
-public class RoleClaimConfig : IEntityTypeConfiguration<RoleClaim>
+public class RoleClaimConfig : IEntityTypeConfiguration<RoleClaimRecord>
 {
-    public void Configure(EntityTypeBuilder<RoleClaim> builder)
+    public void Configure(EntityTypeBuilder<RoleClaimRecord> builder)
     {
         builder.Property(p => p.Id).HasDefaultValueSql("NEWSEQUENTIALID()");
         builder.HasIndex(p => new { p.ClaimType, p.ClaimValue }).IsUnique();

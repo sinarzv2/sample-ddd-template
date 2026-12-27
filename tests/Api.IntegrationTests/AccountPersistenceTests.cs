@@ -1,13 +1,22 @@
 using System.Security.Claims;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Application.Abstractions;
 using Application.AccountApplication.Commands;
 using Application.AccountApplication.Queries;
 using Common.Constant;
 using Domain.Aggregates.Identity;
+using Domain.Aggregates.Identity.ValueObjects;
+using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistance;
 using MediatR;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -19,23 +28,132 @@ public sealed class AccountPersistenceTests
     private const string Password = "Disposable_1";
 
     [PersistenceSqlServerFact]
-    public Task Effective_claims_merge_user_and_role_values_without_duplicates() => WithDatabase(async services =>
+    public Task Login_and_refresh_rotate_the_session_on_a_fresh_database() => WithDatabase(async factory =>
     {
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await CreateDefaultRole(scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>());
+            Assert.True((await scope.ServiceProvider.GetRequiredService<IMediator>().Send(Registration())).IsSuccess);
+        }
+
+        var refreshToken = await LoginAndRotate(factory);
+        await using var read = factory.Services.CreateAsyncScope();
+        var db = read.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var account = (await db.Users.SingleAsync()).ToDomain();
+        Assert.NotEqual(Guid.Empty, account.Id);
+        Assert.True(account.RefreshToken?.IsValid(refreshToken, DateTime.UtcNow));
+        Assert.Equal(DateTimeKind.Utc, account.RefreshToken!.ExpiresAtUtc.Kind);
+    });
+
+    [PersistenceSqlServerFact]
+    public Task Login_and_refresh_work_after_upgrading_an_account_from_the_previous_schema() =>
+        WithDatabase(async factory =>
+        {
+            var userId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var birthDate = new DateTime(1995, 1, 2);
+            await using (var setup = factory.Services.CreateAsyncScope())
+            {
+                var services = setup.ServiceProvider;
+                var db = services.GetRequiredService<ApplicationDbContext>();
+                var hasher = services.GetRequiredService<IPasswordHasher<IdentityUserRecord>>();
+                var passwordHash = hasher.HashPassword(new IdentityUserRecord { Id = userId }, Password);
+                var legacySession = new string('A', 43) + "=";
+                await db.Database.ExecuteSqlInterpolatedAsync($@"
+                    INSERT INTO Users
+                        (Id, UserName, NormalizedUserName, Email, NormalizedEmail, PhoneNumber,
+                         FirstName, LastName, GenderId, BirthDate, IsActive, PasswordHash, SecurityStamp,
+                         ConcurrencyStamp, EmailConfirmed, PhoneNumberConfirmed, TwoFactorEnabled,
+                         LockoutEnabled, AccessFailedCount, RefreshToken, RefreshTokenExpiryTime)
+                    VALUES
+                        ({userId}, {UserName}, {UserName.ToUpperInvariant()}, {"old@example.test"},
+                         {"OLD@EXAMPLE.TEST"}, {"09120000000"}, {"Legacy"}, {"Account"}, {1}, {birthDate},
+                         1, {passwordHash}, {Guid.NewGuid().ToString()}, {Guid.NewGuid().ToString()},
+                         1, 0, 0, 1, 0, {legacySession}, {DateTime.UtcNow.AddDays(1)});
+                    INSERT INTO Roles (Id, Name, NormalizedName)
+                        VALUES ({roleId}, {ConstantRoles.User}, {ConstantRoles.User.ToUpperInvariant()});
+                    INSERT INTO UserRoles (UserId, RoleId) VALUES ({userId}, {roleId});");
+                await db.Database.MigrateAsync();
+            }
+
+            await using (var read = factory.Services.CreateAsyncScope())
+            {
+                var accounts = read.ServiceProvider.GetRequiredService<IAccountSessions>();
+                var account = await accounts.FindByIdAsync(userId);
+                Assert.NotNull(account);
+                Assert.Equal(userId, account.Id);
+                Assert.Equal(UserName, account.UserName);
+                Assert.Equal("old@example.test", account.Email);
+                Assert.Equal("09120000000", account.PhoneNumber);
+                Assert.Equal("Legacy", account.FullName.FirstName.Value);
+                Assert.Equal("Account", account.FullName.LastName.Value);
+                Assert.Equal(1, account.FullName.Gender!.Value);
+                Assert.Equal(birthDate, account.BirthDate.Value);
+                Assert.Null(account.RefreshToken);
+                var db = read.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                var membership = await db.UserRoles.SingleAsync();
+                Assert.Equal(userId, membership.UserId);
+                Assert.Equal(roleId, membership.RoleId);
+            }
+
+            var refreshToken = await LoginAndRotate(factory);
+            await using var verification = factory.Services.CreateAsyncScope();
+            var accountAfterRotation = await verification.ServiceProvider.GetRequiredService<IAccountSessions>()
+                .FindByIdAsync(userId);
+            Assert.True(accountAfterRotation?.RefreshToken?.IsValid(refreshToken, DateTime.UtcNow));
+        }, "20230806110346_refreshToken");
+
+    [PersistenceSqlServerFact]
+    public Task Existing_protected_session_can_refresh_before_the_next_login() => WithDatabase(async factory =>
+    {
+        var (session, originalToken) = RefreshToken.Create(DateTime.UtcNow);
+        Guid userId;
+        await using (var setup = factory.Services.CreateAsyncScope())
+        {
+            var services = setup.ServiceProvider;
+            await CreateDefaultRole(services.GetRequiredService<RoleManager<IdentityRoleRecord>>());
+            Assert.True((await services.GetRequiredService<IMediator>().Send(Registration())).IsSuccess);
+            var db = services.GetRequiredService<ApplicationDbContext>();
+            userId = await db.Users.Select(user => user.Id).SingleAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                UPDATE Users SET RefreshTokenDigest = {session.Digest},
+                    RefreshTokenExpiresAtUtc = {session.ExpiresAtUtc} WHERE Id = {userId};");
+        }
+
+        string accessToken;
+        await using (var deployment = factory.Services.CreateAsyncScope())
+        {
+            var services = deployment.ServiceProvider;
+            await services.GetRequiredService<ApplicationDbContext>().Database.MigrateAsync();
+            var accounts = services.GetRequiredService<IAccountSessions>();
+            var user = await accounts.FindByIdAsync(userId);
+            Assert.NotNull(user);
+            accessToken = (await services.GetRequiredService<ITokenIssuer>().GenerateAsync(user)).AccessToken;
+        }
+
+        using var client = CreateClient(factory);
+        await Rotate(client, new RefreshTokenCommand { AccessToken = accessToken, RefreshToken = originalToken });
+    });
+
+    [PersistenceSqlServerFact]
+    public Task Effective_claims_merge_user_and_role_values_without_duplicates() => WithDatabase(async factory =>
+    {
+        var services = factory.Services;
         Guid userId;
         await using (var setup = services.CreateAsyncScope())
         {
-            var roles = setup.ServiceProvider.GetRequiredService<RoleManager<Role>>();
+            var roles = setup.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
             var role = await CreateDefaultRole(roles);
             Assert.True((await roles.AddClaimAsync(role, new Claim(ConstantClaim.Permission, "role-only"))).Succeeded);
             Assert.True((await roles.AddClaimAsync(role, new Claim(ConstantClaim.Permission, "shared"))).Succeeded);
 
-            var unassignedRole = Role.Create("Unassigned").Data;
+            var unassignedRole = IdentityRoleRecord.FromDomain(Role.Create("Unassigned").Data);
             Assert.True((await roles.CreateAsync(unassignedRole)).Succeeded);
             Assert.True((await roles.AddClaimAsync(unassignedRole, new Claim(ConstantClaim.Permission, "unassigned"))).Succeeded);
 
             var mediator = setup.ServiceProvider.GetRequiredService<IMediator>();
             Assert.True((await mediator.Send(Registration())).IsSuccess);
-            var users = setup.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var users = setup.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
             var user = await users.FindByNameAsync(UserName);
             Assert.NotNull(user);
             userId = user.Id;
@@ -65,8 +183,9 @@ public sealed class AccountPersistenceTests
     });
 
     [PersistenceSqlServerFact]
-    public Task Registration_rolls_back_without_default_role_and_commits_on_retry() => WithDatabase(async services =>
+    public Task Registration_rolls_back_without_default_role_and_commits_on_retry() => WithDatabase(async factory =>
     {
+        var services = factory.Services;
         await using (var attempt = services.CreateAsyncScope())
         {
             var mediator = attempt.ServiceProvider.GetRequiredService<IMediator>();
@@ -78,7 +197,7 @@ public sealed class AccountPersistenceTests
             var db = retry.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             Assert.Empty(await db.Users.ToListAsync());
             Assert.Empty(await db.UserRoles.ToListAsync());
-            await CreateDefaultRole(retry.ServiceProvider.GetRequiredService<RoleManager<Role>>());
+            await CreateDefaultRole(retry.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>());
 
             var mediator = retry.ServiceProvider.GetRequiredService<IMediator>();
             Assert.True((await mediator.Send(Registration())).IsSuccess);
@@ -95,9 +214,9 @@ public sealed class AccountPersistenceTests
         Assert.Equal(role.Id, membership.RoleId);
     });
 
-    private static async Task<Role> CreateDefaultRole(RoleManager<Role> roles)
+    private static async Task<IdentityRoleRecord> CreateDefaultRole(RoleManager<IdentityRoleRecord> roles)
     {
-        var role = Role.Create(ConstantRoles.User).Data;
+        var role = IdentityRoleRecord.FromDomain(Role.Create(ConstantRoles.User).Data);
         Assert.True((await roles.CreateAsync(role)).Succeeded);
         return role;
     }
@@ -115,7 +234,40 @@ public sealed class AccountPersistenceTests
         BirthDate = new DateTime(1995, 1, 2)
     };
 
-    private static async Task WithDatabase(Func<IServiceProvider, Task> test)
+    private static async Task<string> LoginAndRotate(TestingApiFactory factory)
+    {
+        using var client = CreateClient(factory);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["UserName"] = UserName,
+            ["Password"] = Password
+        });
+        using var login = await client.PostAsync("/api/v1/Account/Login", form);
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        using var loginJson = await JsonDocument.ParseAsync(await login.Content.ReadAsStreamAsync());
+        return await Rotate(client, new RefreshTokenCommand
+        {
+            AccessToken = loginJson.RootElement.GetProperty("access_token").GetString()!,
+            RefreshToken = loginJson.RootElement.GetProperty("refresh_token").GetString()!
+        });
+    }
+
+    private static HttpClient CreateClient(TestingApiFactory factory) =>
+        factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+    private static async Task<string> Rotate(HttpClient client, RefreshTokenCommand request)
+    {
+        using var refresh = await client.PostAsJsonAsync("/api/v1/Account/Refresh", request);
+        Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
+        using var refreshJson = await JsonDocument.ParseAsync(await refresh.Content.ReadAsStreamAsync());
+        var rotated = refreshJson.RootElement.GetProperty("data").GetProperty("refresh_token").GetString();
+        Assert.True(!string.IsNullOrEmpty(rotated) && rotated != request.RefreshToken);
+        using var replay = await client.PostAsJsonAsync("/api/v1/Account/Refresh", request);
+        Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+        return rotated!;
+    }
+
+    private static async Task WithDatabase(Func<TestingApiFactory, Task> test, string? targetMigration = null)
     {
         var connection = new SqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable(PersistenceSqlServerFactAttribute.ConnectionStringVariable))
@@ -132,8 +284,8 @@ public sealed class AccountPersistenceTests
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         try
         {
-            await db.Database.MigrateAsync();
-            await test(services);
+            await db.GetService<IMigrator>().MigrateAsync(targetMigration);
+            await test(factory);
         }
         finally
         {

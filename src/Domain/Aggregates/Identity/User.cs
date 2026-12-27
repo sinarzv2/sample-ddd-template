@@ -3,12 +3,11 @@ using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SeedWork;
 using Domain.SharedKernel.ValueObjects;
-using Microsoft.AspNetCore.Identity;
 using System.Text.Json.Serialization;
 
 namespace Domain.Aggregates.Identity;
 
-public sealed class User : IdentityUser<Guid>, IAggregateRoot
+public sealed class User : IAggregateRoot
 {
 
     [JsonIgnore]
@@ -53,34 +52,36 @@ public sealed class User : IdentityUser<Guid>, IAggregateRoot
         }
 
 
-        var returnValue =
-            new User(usernameResult.Data,
-                emailAddressResult.Data, phoneNumberResult.Data,
-                fullNameResult.Data, birthdateResult.Data, true);
-
-            
-
-        result.SetData(returnValue);
+        result.SetData(new User(Guid.Empty, usernameResult.Data.Value, emailAddressResult.Data.Value,
+            phoneNumberResult.Data.Value, fullNameResult.Data, birthdateResult.Data, true, null));
         return result;
     }
-    private User()
+
+    public static User Rehydrate(Guid id, string userName, string? email, string? phoneNumber,
+        FullName fullName, BirthDate birthDate, bool isActive, RefreshToken? refreshToken) =>
+        new(id, userName, email, phoneNumber, fullName, birthDate, isActive, refreshToken);
+
+    private User(Guid id, string userName, string? email, string? phoneNumber, FullName fullName,
+        BirthDate birthDate, bool isActive, RefreshToken? refreshToken)
     {
         _domainEvents = new List<IDomainEvent>();
-    }
-
-    private User(Username username, EmailAddress emailAddress, PhoneNumber phoneNumber, FullName fullName, BirthDate birthDate, bool isActive) : this()
-    {
+        Id = id;
         FullName = fullName;
-        UserName = username.Value;
-        Email = emailAddress.Value;
-        PhoneNumber = phoneNumber.Value;
+        UserName = userName;
+        Email = email;
+        PhoneNumber = phoneNumber;
         BirthDate = birthDate;
         IsActive = isActive;
+        RefreshToken = refreshToken;
     }
 
-    public FullName FullName { get; init; } = FullName.Default;
-    public BirthDate BirthDate { get; init; } = BirthDate.Default;
-    public bool IsActive { get; init; }
+    public Guid Id { get; }
+    public string UserName { get; }
+    public string? Email { get; }
+    public string? PhoneNumber { get; }
+    public FullName FullName { get; }
+    public BirthDate BirthDate { get; }
+    public bool IsActive { get; }
     [JsonIgnore]
     public RefreshToken? RefreshToken { get; private set; }
 
