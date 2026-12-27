@@ -189,6 +189,104 @@ public sealed class DiscountCouponPersistenceTests
     });
 
     [CouponSqlServerFact]
+    public Task ReadCoupon_RejectsOutOfRangePercent() => WithDatabase(async services =>
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var repository = scope.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
+        var from = new DateTime(2020, 1, 1);
+        var to = from.AddDays(1);
+
+        foreach (var percent in new[] { 101, -1 })
+        {
+            var id = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
+                VALUES ({id}, {percent}, {from}, {to})");
+
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => repository.FindByIdAsync(id, CancellationToken.None));
+            Assert.Equal("Stored DiscountCoupon.DiscountPercent is outside the allowed range.", failure.Message);
+        }
+    });
+
+    [CouponSqlServerFact]
+    public Task ReadCoupon_RejectsReversedDates() => WithDatabase(async services =>
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var repository = scope.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
+        var from = new DateTime(2020, 1, 2);
+        var to = from.AddDays(-1);
+        var id = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
+            VALUES ({id}, {25}, {from}, {to})");
+
+        const string message = "DiscountCoupon.ValidDateTo must be on or after ValidDateFrom.";
+        var untrackedFailure = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => db.DiscountCoupons.AsNoTracking().SingleAsync(coupon => coupon.Id == id));
+        Assert.Equal(message, untrackedFailure.Message);
+        var trackedFailure = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => repository.FindByIdAsync(id, CancellationToken.None));
+        Assert.Equal(message, trackedFailure.Message);
+        Assert.Empty(db.DiscountCoupons.Local);
+    });
+
+    [CouponSqlServerFact]
+    public Task ReadCoupon_RejectsTimeInDateOnlyFields() => WithDatabase(async services =>
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var date = new DateTime(2020, 1, 1);
+
+        foreach (var (from, to, field) in new[]
+        {
+            (date.AddHours(1), date.AddDays(1), "ValidDateFrom"),
+            (date, date.AddHours(1), "ValidDateTo")
+        })
+        {
+            var id = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
+                VALUES ({id}, {25}, {from}, {to})");
+
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => db.DiscountCoupons.AsNoTracking().SingleAsync(coupon => coupon.Id == id));
+            Assert.Equal($"Stored DiscountCoupon.{field} must be a date without a time component.", failure.Message);
+        }
+    });
+
+    [CouponSqlServerFact]
+    public Task ReadCityAndProvince_RejectsInvalidOrNoncanonicalNames() => WithDatabase(async services =>
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var provinceId = Guid.Parse("AD6FBB80-48CE-4788-B940-50F6D522B70B");
+        Assert.Equal("Tehran", (await db.Provinces.SingleAsync(province => province.Id == provinceId)).Name.Value);
+
+        var validCityId = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            INSERT INTO [Cities] ([Id], [Name], [ProvinceId]) VALUES ({validCityId}, {"Valid City"}, {provinceId})");
+        Assert.Equal("Valid City", (await db.Cities.SingleAsync(city => city.Id == validCityId)).Name.Value);
+
+        foreach (var name in new[] { "\t\u00a0", "Private  Test Name" })
+        {
+            var invalidId = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                INSERT INTO [Provinces] ([Id], [Name]) VALUES ({invalidId}, {name});
+                INSERT INTO [Cities] ([Id], [Name], [ProvinceId]) VALUES ({invalidId}, {name}, {provinceId});");
+
+            var cityFailure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => db.Cities.SingleAsync(city => city.Id == invalidId));
+            Assert.Equal("Stored City.Name is invalid or is not in canonical form.", cityFailure.Message);
+            var provinceFailure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => db.Provinces.SingleAsync(province => province.Id == invalidId));
+            Assert.Equal("Stored Province.Name is invalid or is not in canonical form.", provinceFailure.Message);
+        }
+    });
+
+    [CouponSqlServerFact]
     public Task ReadHistoricalCoupons_RestoresBothStoredDates() => WithDatabase(async services =>
     {
         await using var scope = services.CreateAsyncScope();
@@ -204,14 +302,16 @@ public sealed class DiscountCouponPersistenceTests
 
         await db.Database.ExecuteSqlInterpolatedAsync($@"
             INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
-            VALUES ({activeId}, {50}, {activeFrom}, {activeTo}),
-                   ({expiredId}, {25}, {expiredFrom}, {expiredTo})");
+            VALUES ({activeId}, {100}, {activeFrom}, {activeTo}),
+                   ({expiredId}, {0}, {expiredFrom}, {expiredTo})");
 
         var coupons = await db.DiscountCoupons.AsNoTracking().ToDictionaryAsync(coupon => coupon.Id);
 
         Assert.Equal(2, coupons.Count);
+        Assert.Equal(100, coupons[activeId].DiscountPercent.Value);
         Assert.Equal(activeFrom, coupons[activeId].ValidDateFrom.Value);
         Assert.Equal(activeTo, coupons[activeId].ValidDateTo.Value);
+        Assert.Equal(0, coupons[expiredId].DiscountPercent.Value);
         Assert.Equal(expiredFrom, coupons[expiredId].ValidDateFrom.Value);
         Assert.Equal(expiredTo, coupons[expiredId].ValidDateTo.Value);
 

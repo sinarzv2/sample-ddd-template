@@ -42,7 +42,7 @@ public class DiscountCoupon : AggregateRoot
             return result;
         }
 
-        if (validDateToResult.Data.Value < validDateFromResult.Data.Value)
+        if (!HasOrderedDates(validDateFromResult.Data, validDateToResult.Data))
         {
             var errorMessage = string.Format(Validations.GreaterThanOrEqualTo_TwoFields, DataDictionary.ValidDateTo, DataDictionary.ValidDateFrom);
 
@@ -62,16 +62,17 @@ public class DiscountCoupon : AggregateRoot
         return result;
     }
 
-    private DiscountCoupon()
+    private DiscountCoupon(DiscountPercent discountPercent, ValidDateFrom validDateFrom, ValidDateTo validDateTo)
     {
-    }
+        if (!HasOrderedDates(validDateFrom, validDateTo))
+            throw new InvalidOperationException("DiscountCoupon.ValidDateTo must be on or after ValidDateFrom.");
 
-    private DiscountCoupon(DiscountPercent discountPercent, ValidDateFrom validDateFrom, ValidDateTo validDateTo) : this()
-    {
         ValidDateTo = validDateTo;
         ValidDateFrom = validDateFrom;
         DiscountPercent = discountPercent;
     }
+
+    private static bool HasOrderedDates(ValidDateFrom from, ValidDateTo to) => from <= to;
 
     public ValidDateTo ValidDateTo { get; private set; } = ValidDateTo.Default;
 

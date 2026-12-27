@@ -15,6 +15,6 @@ class CityConfig : IEntityTypeConfiguration<City>
             .Property(p => p.Name)
             .IsRequired()
             .HasMaxLength(Name.MaxLength)
-            .HasConversion(p => p.Value, p => Name.Create(p).Data);
+            .HasConversion(p => p.Value, p => StoredName.Read(p, nameof(City) + "." + nameof(City.Name)));
     }
 }

@@ -15,7 +15,7 @@ class ProvinceConfigc : IEntityTypeConfiguration<Province>
             .Property(p => p.Name)
             .IsRequired()
             .HasMaxLength(Name.MaxLength)
-            .HasConversion(p => p.Value, p => Name.Create(p).Data);
+            .HasConversion(p => p.Value, p => StoredName.Read(p, nameof(Province) + "." + nameof(Province.Name)));
 
         builder
             .HasIndex(p => p.Name)

@@ -170,6 +170,57 @@ The test projects are `tests/Domain.Tests/Domain.Tests.csproj`,
 on a case-sensitive filesystem. Tests that require SQL Server or Redis are opt-in
 and require disposable instances.
 
+### Audit persisted coupons and place names
+
+Before deploying the materialization checks, run the queries below against the
+target SQL Server database using an account with read access to these tables.
+The output contains row IDs and failed rules. Run against a readable replica
+or during a low-traffic window if the tables are large.
+
+```sql
+SELECT c.Id, issue.FailedRule
+FROM dbo.DiscountCoupons AS c
+CROSS APPLY (VALUES
+    ('DiscountPercent outside 0 through 100',
+        CASE WHEN c.DiscountPercent IS NULL OR c.DiscountPercent NOT BETWEEN 0 AND 100 THEN 1 ELSE 0 END),
+    ('Invalid validity range',
+        CASE WHEN c.ValidDateFrom IS NULL OR c.ValidDateTo IS NULL OR c.ValidDateTo < c.ValidDateFrom
+             THEN 1 ELSE 0 END),
+    ('ValidDateFrom has a time component',
+        CASE WHEN c.ValidDateFrom <> CONVERT(date, c.ValidDateFrom) THEN 1 ELSE 0 END),
+    ('ValidDateTo has a time component',
+        CASE WHEN c.ValidDateTo <> CONVERT(date, c.ValidDateTo) THEN 1 ELSE 0 END)
+) AS issue(FailedRule, Failed)
+WHERE issue.Failed = 1;
+
+-- Whitespace removed by .NET string.Trim().
+DECLARE @whitespace nvarchar(25) =
+    NCHAR(9) + NCHAR(10) + NCHAR(11) + NCHAR(12) + NCHAR(13) +
+    NCHAR(32) + NCHAR(133) + NCHAR(160) + NCHAR(5760) +
+    NCHAR(8192) + NCHAR(8193) + NCHAR(8194) + NCHAR(8195) + NCHAR(8196) +
+    NCHAR(8197) + NCHAR(8198) + NCHAR(8199) + NCHAR(8200) + NCHAR(8201) +
+    NCHAR(8202) + NCHAR(8232) + NCHAR(8233) + NCHAR(8239) +
+    NCHAR(8287) + NCHAR(12288);
+
+WITH PlaceNames AS (
+    SELECT 'Cities' AS TableName, Id, Name FROM dbo.Cities
+    UNION ALL
+    SELECT 'Provinces', Id, Name FROM dbo.Provinces
+)
+SELECT TableName, Id, 'Invalid or noncanonical Name' AS FailedRule
+FROM PlaceNames
+WHERE Name IS NULL
+   OR DATALENGTH(Name) = 0
+   OR DATALENGTH(Name) > 100 -- Name.MaxLength is 50 UTF-16 code units.
+   OR DATALENGTH(Name) <> DATALENGTH(TRIM(@whitespace FROM Name COLLATE Latin1_General_100_BIN2))
+   OR CHARINDEX(N'  ', Name COLLATE Latin1_General_100_BIN2) > 0;
+```
+
+Coupon validity is checked independently of today's date. A row returned by
+either query can cause an EF query that materializes the affected entity to
+fail. Review reported IDs before rollout. The audit uses only reads and the
+application leaves these rows in place.
+
 ## Deployment configuration
 
 To require a non-alphanumeric character in passwords, set
