@@ -39,6 +39,58 @@ public class OrderTests
         Assert.Same(added.Data, item);
         Assert.Same(product, item.Product);
         Assert.Equal(count, item.Count);
+        Assert.Empty(order.Payments);
+        Assert.False(order.IsPaid);
+    }
+
+    [Fact]
+    public void AddItem_DistinctTransientProducts_AddsBothItems()
+    {
+        var order = Order.Create();
+        var first = CreateProduct(Guid.Empty);
+        var second = CreateProduct(Guid.Empty);
+        var count = Count.Create(1).Data;
+
+        var firstAdded = order.AddItem(first, count);
+        var secondAdded = order.AddItem(second, count);
+
+        Assert.True(firstAdded.IsSuccess);
+        Assert.True(secondAdded.IsSuccess);
+        Assert.Collection(order.Items,
+            item =>
+            {
+                Assert.Same(firstAdded.Data, item);
+                Assert.Same(first, item.Product);
+            },
+            item =>
+            {
+                Assert.Same(secondAdded.Data, item);
+                Assert.Same(second, item.Product);
+            });
+    }
+
+    [Fact]
+    public void AddItem_SameTransientProduct_RejectsDuplicateAndKeepsOrderState()
+    {
+        var order = Order.Create();
+        var product = CreateProduct(Guid.Empty);
+        var count = Count.Create(2).Data;
+        var added = order.AddItem(product, count);
+        var payment = order.BeginPayment(Price.Create(500).Data);
+        Assert.True(added.IsSuccess);
+        Assert.True(payment.IsSuccess);
+
+        var rejected = order.AddItem(product, Count.Create(3).Data);
+
+        Assert.False(rejected.IsSuccess);
+        Assert.Null(rejected.Data);
+        Assert.Equal("این محصول قبلا به سبد خرید اضافه شده است!", Assert.Single(rejected.Errors));
+        var item = Assert.Single(order.Items);
+        Assert.Same(added.Data, item);
+        Assert.Same(product, item.Product);
+        Assert.Equal(count, item.Count);
+        Assert.Same(payment.Data, Assert.Single(order.Payments));
+        Assert.False(order.IsPaid);
     }
 
     [Fact]

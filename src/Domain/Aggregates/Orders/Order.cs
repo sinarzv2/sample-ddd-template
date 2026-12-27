@@ -35,7 +35,7 @@ public class Order : AggregateRoot
 
         var result = new FluentResult<Item>();
 
-        var hasAny = _items.Any(current => current.Product.Id == product.Id);
+        var hasAny = _items.Any(current => current.Product == product);
 
         if (hasAny)
         {

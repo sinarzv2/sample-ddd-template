@@ -38,8 +38,7 @@ public class Customer : AggregateRoot
             throw new ArgumentNullException(paramName: nameof(company));
         }
 
-        var hasAny = _relations.Any(current => ReferenceEquals(current.Company, company) ||
-            (!company.IsTransient() && current.Company.Id == company.Id));
+        var hasAny = _relations.Any(current => current.Company == company);
 
         if (hasAny)
         {
