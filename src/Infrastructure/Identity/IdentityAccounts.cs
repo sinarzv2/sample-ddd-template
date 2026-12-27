@@ -1,9 +1,9 @@
 using Application.Abstractions;
-using Application.UnitOfWork;
 using Common.Constant;
 using Common.Models;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
+using Infrastructure.Persistance;
 using Microsoft.AspNetCore.Identity;
 
 namespace Infrastructure.Identity;
@@ -12,13 +12,13 @@ internal sealed class IdentityAccounts : IAccountRegistration, IAccountSessions,
 {
     private readonly UserManager<User> _users;
     private readonly SignInManager<User> _signIn;
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly ApplicationDbContext _context;
 
-    public IdentityAccounts(UserManager<User> users, SignInManager<User> signIn, IUnitOfWork unitOfWork)
+    public IdentityAccounts(UserManager<User> users, SignInManager<User> signIn, ApplicationDbContext context)
     {
         _users = users;
         _signIn = signIn;
-        _unitOfWork = unitOfWork;
+        _context = context;
     }
 
     public Task<User?> FindByIdAsync(Guid userId) => _users.FindByIdAsync(userId.ToString());
@@ -33,14 +33,14 @@ internal sealed class IdentityAccounts : IAccountRegistration, IAccountSessions,
     public Task<bool> IsLockedOutAsync(User user) => _users.IsLockedOutAsync(user);
 
     public Task<FluentResult> RegisterAsync(User user, string password, CancellationToken cancellationToken) =>
-        _unitOfWork.ExecuteInTransactionAsync(async () =>
+        _context.ExecuteInTransactionAsync(async () =>
         {
             var registration = await _users.CreateAsync(user, password);
             if (registration.Succeeded)
                 registration = await _users.AddToRoleAsync(user, ConstantRoles.User);
 
             return ToResult(registration);
-        }, cancellationToken);
+        }, result => result.IsSuccess, cancellationToken);
 
     public async Task<FluentResult> SaveRefreshSessionAsync(User user) =>
         ToResult(await _users.UpdateAsync(user));

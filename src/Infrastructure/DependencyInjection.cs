@@ -1,11 +1,9 @@
 using Application.Abstractions;
-using Application.UnitOfWork;
 using Common.Models;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity;
 using Infrastructure.Permissions;
 using Infrastructure.Persistance;
-using Infrastructure.Repository;
 using Infrastructure.Seeding;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -27,8 +25,7 @@ public static class DependencyInjection
             if (provider.GetService<PermissionChangeInterceptor>() is { } changes)
                 options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
         });
-        services.AddScoped<IUnitOfWork, UnitOfWork.UnitOfWork>();
-        services.AddScoped<IPermissionReader, UserClaimRepository>();
+        services.AddScoped<IPermissionReader, PermissionReader>();
     }
 
     public static void AddInfrastructureIdentity(this IServiceCollection services, IdentitySettings settings)

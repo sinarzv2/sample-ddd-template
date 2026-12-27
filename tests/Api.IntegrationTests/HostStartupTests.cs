@@ -1,9 +1,9 @@
 using Infrastructure;
+using Application.Abstractions;
 using Application.AccountApplication.Commands;
 using Application.AccountApplication.Dtos;
 using Application.AccountApplication.EventHandlers;
 using Application.AccountApplication.Queries;
-using Application.UnitOfWork;
 using Common.Models;
 using Domain.Aggregates.Identity.Events;
 using Infrastructure.Persistance;
@@ -61,29 +61,29 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     }
 
     [Fact]
-    public void Infrastructure_registers_the_internal_unit_of_work_as_scoped()
+    public void Infrastructure_registers_the_internal_permission_reader_as_scoped()
     {
         var services = new ServiceCollection();
         services.AddInfrastructurePersistence(connectionString: null);
 
-        var registration = Assert.Single(services.Where(descriptor => descriptor.ServiceType == typeof(IUnitOfWork)));
+        var registration = Assert.Single(services.Where(descriptor => descriptor.ServiceType == typeof(IPermissionReader)));
         var implementation = Assert.IsAssignableFrom<Type>(registration.ImplementationType);
-        Assert.Equal("Infrastructure.UnitOfWork.UnitOfWork", implementation.FullName);
+        Assert.Equal("Infrastructure.Permissions.PermissionReader", implementation.FullName);
         Assert.True(implementation.IsNotPublic);
         Assert.Equal(ServiceLifetime.Scoped, registration.Lifetime);
     }
 
     [Fact]
-    public void Resolves_unit_of_work_once_per_scope()
+    public void Resolves_permission_reader_once_per_scope()
     {
         using var firstScope = _factory.Services.CreateScope();
         using var secondScope = _factory.Services.CreateScope();
 
-        var unitOfWork = firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        Assert.Equal("Infrastructure.UnitOfWork.UnitOfWork", unitOfWork.GetType().FullName);
-        Assert.Same(unitOfWork, firstScope.ServiceProvider.GetRequiredService<IUnitOfWork>());
-        Assert.NotSame(unitOfWork, secondScope.ServiceProvider.GetRequiredService<IUnitOfWork>());
-        Assert.Single(firstScope.ServiceProvider.GetServices<IUnitOfWork>());
+        var reader = firstScope.ServiceProvider.GetRequiredService<IPermissionReader>();
+        Assert.Equal("Infrastructure.Permissions.PermissionReader", reader.GetType().FullName);
+        Assert.Same(reader, firstScope.ServiceProvider.GetRequiredService<IPermissionReader>());
+        Assert.NotSame(reader, secondScope.ServiceProvider.GetRequiredService<IPermissionReader>());
+        Assert.Single(firstScope.ServiceProvider.GetServices<IPermissionReader>());
     }
 
     [Fact]

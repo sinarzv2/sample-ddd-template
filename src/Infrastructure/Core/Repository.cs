@@ -1,11 +1,10 @@
 ﻿using Infrastructure.Persistance;
 using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
-using Domain.IRepository;
 
 namespace Infrastructure.Core;
 
-public class Repository<TEntity> : IRepository<TEntity> where TEntity : class
+public class Repository<TEntity> where TEntity : class
 
 {
     protected ApplicationDbContext DbContext { get; }
