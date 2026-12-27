@@ -1,9 +1,11 @@
 using Application.Abstractions;
+using Application.Abstractions.Persistence;
 using Infrastructure.Configuration;
 using Infrastructure.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Permissions;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Repositories;
 using Infrastructure.Seeding;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +27,7 @@ public static class DependencyInjection
                 options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
         });
         services.AddScoped<IPermissionReader, PermissionReader>();
+        services.AddScoped<IDiscountCouponRepository, DiscountCouponRepository>();
     }
 
     public static void AddInfrastructureIdentity(this IServiceCollection services, IdentitySettings settings)
