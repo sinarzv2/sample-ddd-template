@@ -108,6 +108,7 @@ public sealed class ApplicationDbContextPersistenceTests
         var publisher = new Mock<IDomainEventPublisher>();
         await using var db = CreateContext(options, publisher.Object);
         var user = NewUser();
+        var view = user.DomainEvents;
         var notification = user.RaisePasswordChangedEvent();
         var record = NewRecord(user);
         record.UserName = new string('x', 21);
@@ -115,7 +116,7 @@ public sealed class ApplicationDbContextPersistenceTests
 
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         publisher.Verify(p => p.PublishAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Same(notification, Assert.Single(user.DomainEvents));
+        Assert.Same(notification, Assert.Single(view));
         await using var reader = CreateContext(options);
         Assert.Empty(await reader.Users.ToListAsync());
 
@@ -123,7 +124,7 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.True(await db.SaveChangesAsync() > 0);
         Assert.Equal(0, await db.SaveChangesAsync());
         publisher.Verify(p => p.PublishAsync(notification, CancellationToken.None), Times.Once);
-        Assert.Empty(user.DomainEvents);
+        Assert.Empty(view);
         Assert.Single(await reader.Users.ToListAsync());
     });
 
@@ -164,6 +165,7 @@ public sealed class ApplicationDbContextPersistenceTests
         var publisher = new Mock<IDomainEventPublisher>();
         await using var db = CreateContext(options, publisher.Object);
         var rolledBack = NewUser();
+        var rolledBackView = rolledBack.DomainEvents;
         var discarded = rolledBack.RaisePasswordChangedEvent();
         await db.ExecuteInTransactionAsync(async () =>
         {
@@ -171,8 +173,10 @@ public sealed class ApplicationDbContextPersistenceTests
             await db.SaveChangesAsync();
             return false;
         }, commit => commit, CancellationToken.None);
+        Assert.Empty(rolledBackView);
 
         var committed = NewUser();
+        var committedView = committed.DomainEvents;
         var published = committed.RaisePasswordChangedEvent();
         var record = NewRecord(committed);
         string? nameAtPublication = null;
@@ -193,6 +197,7 @@ public sealed class ApplicationDbContextPersistenceTests
         }, commit => commit, CancellationToken.None));
 
         Assert.Equal("updated-user", nameAtPublication);
+        Assert.Empty(committedView);
         Assert.Equal(0, await db.SaveChangesAsync());
         publisher.Verify(p => p.PublishAsync(published, CancellationToken.None), Times.Once);
         publisher.Verify(p => p.PublishAsync(discarded, CancellationToken.None), Times.Never);

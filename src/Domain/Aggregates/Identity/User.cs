@@ -3,6 +3,8 @@ using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SeedWork;
 using Domain.SharedKernel.ValueObjects;
+using System.Collections;
+using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 
 namespace Domain.Aggregates.Identity;
@@ -14,7 +16,7 @@ public sealed class User : IAggregateRoot
     private readonly List<IDomainEvent> _domainEvents;
 
     [JsonIgnore]
-    public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents;
+    public IReadOnlyList<IDomainEvent> DomainEvents { get; }
 
 
     public static FluentResult<User> Create(string? username, string? password, string? emailAddress,
@@ -78,6 +80,7 @@ public sealed class User : IAggregateRoot
         BirthDate birthDate, bool isActive, RefreshToken? refreshToken)
     {
         _domainEvents = new List<IDomainEvent>();
+        DomainEvents = new DomainEventView(_domainEvents);
         Id = id;
         FullName = fullName;
         UserName = userName;
@@ -127,5 +130,15 @@ public sealed class User : IAggregateRoot
     public void RevokeToken()
     {
         RefreshToken = null;
+    }
+
+    private sealed class DomainEventView : ReadOnlyCollection<IDomainEvent>, ICollection
+    {
+        public DomainEventView(List<IDomainEvent> events) : base(events)
+        {
+        }
+
+        // The default SyncRoot forwards to the backing list.
+        object ICollection.SyncRoot => this;
     }
 }

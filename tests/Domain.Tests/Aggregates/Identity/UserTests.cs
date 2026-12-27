@@ -4,8 +4,11 @@ using Common.Resources.Messages;
 using SharedKernel.Utilities;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
+using Domain.SeedWork;
 using Domain.SharedKernel.Enumerations;
 using Domain.SharedKernel.ValueObjects;
+using System.Collections;
+using System.Text.Json;
 
 namespace Domain.Tests.Aggregates.Identity;
 
@@ -91,6 +94,44 @@ public class UserTests
         Assert.Empty(result.Data.DomainEvents);
         Assert.Empty(result.Errors);
         Assert.Empty(result.Successes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DomainEvents_IsReadOnlyAndReflectsManagedChanges(bool rehydrate)
+    {
+        var result = User.Create("sample-user", "Sample_Test1", "sample@example.test",
+            "09120000000", Gender.Male.Value, "Sample", "User", new DateTime(1995, 1, 2));
+        Assert.True(result.IsSuccess);
+        var user = result.Data;
+        if (rehydrate)
+        {
+            user = User.Rehydrate(Guid.NewGuid(), user.UserName, user.Email, user.PhoneNumber, user.FullName,
+                user.BirthDate, user.IsActive, user.RefreshToken);
+        }
+
+        var view = user.DomainEvents;
+        Assert.Empty(view);
+
+        var first = user.RaisePasswordChangedEvent();
+        var second = user.RaisePasswordChangedEvent();
+
+        Assert.IsNotType<List<IDomainEvent>>(view);
+        Assert.Same(view, Assert.IsAssignableFrom<ICollection>(view).SyncRoot);
+        var list = Assert.IsAssignableFrom<IList<IDomainEvent>>(view);
+        Assert.Throws<NotSupportedException>(() => list.Add(first));
+        Assert.Throws<NotSupportedException>(() => list.Clear());
+        Assert.Collection(view, item => Assert.Same(first, item), item => Assert.Same(second, item));
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(user));
+        Assert.False(json.RootElement.TryGetProperty(nameof(User.DomainEvents), out _));
+        Assert.Equal(user.UserName, json.RootElement.GetProperty(nameof(User.UserName)).GetString());
+
+        user.RemoveDomainEvent(first);
+        Assert.Same(second, Assert.Single(view));
+        user.ClearDomainEvents();
+        Assert.Empty(view);
     }
 
     private static void AssertValidationErrors(FluentResult<User> result, params string[] expectedErrors)
