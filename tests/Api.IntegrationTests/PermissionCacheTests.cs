@@ -97,7 +97,9 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     [PermissionServicesFact]
     public async Task Hundred_warm_checks_and_request_deduplication()
     {
-        await ChangeUser(_second, (users, user) => users.AddClaimsAsync(user, new[] { WeatherClaim, RevokeClaim }));
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.Forbidden, "/permission-test/two-filters");
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, RevokeClaim));
         using var strict = CreateClient(CreateHost(cacheEnabled: false));
         await Check(strict, HttpStatusCode.OK);
         await Check(_client, HttpStatusCode.OK);

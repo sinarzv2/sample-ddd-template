@@ -1,6 +1,8 @@
+using Api.Common.Authentication;
 using Api.Common.Middlewares;
 using Api.Common.Startup;
 using Api.Extensions;
+using Api.Filters;
 using Application;
 using Autofac.Extensions.DependencyInjection;
 using Infrastructure.Configuration;
@@ -33,7 +35,9 @@ builder.Services.AddInfrastructureDistributedCache(siteSettings.RedisSettings);
 var (permissionCache, permissionRedis) = StartupSettings.ReadPermissionCache(builder.Configuration, siteSettings.RedisSettings);
 builder.Services.AddInfrastructurePermissionCache(permissionCache, permissionRedis, builder.Environment);
 
-builder.Services.AddControllers();
+builder.Services.AddSingleton(new PermissionAuthorizationOptions(siteSettings.UseTokenClaim));
+builder.Services.AddScoped<PermissionAuthorizationFilter>();
+builder.Services.AddControllers(options => options.Filters.AddService<PermissionAuthorizationFilter>());
 
 builder.Services.AddEndpointsApiExplorer();
 

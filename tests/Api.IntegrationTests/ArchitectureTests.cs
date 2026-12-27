@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Api.Controllers;
 using Domain.SeedWork;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using NetArchTest.Rules;
 using SharedKernel.Results;
 using Xunit;
@@ -11,6 +12,14 @@ namespace Api.IntegrationTests;
 
 public sealed class ArchitectureTests
 {
+    private static readonly string[] ForbiddenApplicationDependencies =
+    {
+        "EntityFramework", "Microsoft.EntityFrameworkCore",
+        "Microsoft.AspNet", "Microsoft.AspNetCore", "Microsoft.Extensions.Identity",
+        "StackExchange.Redis", "Microsoft.Extensions.Caching.StackExchangeRedis", "ServiceStack.Redis", "NRedisStack",
+        "Microsoft.IdentityModel", "System.IdentityModel"
+    };
+
     [Theory]
     [InlineData("SharedKernel")]
     [InlineData("Domain", "SharedKernel")]
@@ -59,6 +68,48 @@ public sealed class ArchitectureTests
             .GetResult();
 
         Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void Application_does_not_reference_persistence_web_or_token_implementations()
+    {
+        var assembly = typeof(Application.DependencyInjection).Assembly;
+        var references = assembly.GetReferencedAssemblies().Select(reference => reference.Name!);
+        Assert.All(references, AssertAllowedApplicationDependency);
+    }
+
+    [Fact]
+    public void Application_does_not_declare_persistence_web_or_token_implementation_references()
+    {
+        var project = XDocument.Load(Path.Combine(FindSourceRoot(), "Application", "Application.csproj"));
+        var references = project.Descendants()
+            .Where(item => item.Name.LocalName is "PackageReference" or "FrameworkReference" or "Reference")
+            .Select(item => item.Attribute("Include")?.Value)
+            .OfType<string>();
+        Assert.All(references, AssertAllowedApplicationDependency);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Controllers_and_filters_do_not_depend_on_Infrastructure(bool controllers)
+    {
+        var api = Types.InAssembly(typeof(BaseController).Assembly).That();
+        var types = controllers
+            ? api.ResideInNamespaceStartingWith("Api.Controllers").Or().Inherit(typeof(ControllerBase))
+            : api.ResideInNamespaceStartingWith("Api.Filters").Or().ImplementInterface(typeof(IFilterMetadata));
+        var result = types.ShouldNot().HaveDependencyOn("Infrastructure").GetResult();
+
+        Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
+    }
+
+    private static void AssertAllowedApplicationDependency(string reference)
+    {
+        var name = reference.Split(',', 2)[0].Trim();
+        Assert.False(ForbiddenApplicationDependencies.Any(prefix =>
+                name.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase)),
+            $"Application references {reference}.");
     }
 
     private static void AssertOnlyBaseClassLibraryReferences(Assembly assembly, params string[] allowed)

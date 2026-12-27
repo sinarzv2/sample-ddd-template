@@ -2,6 +2,6 @@
 
 public class ConstantClaim
 {
-    public const string Permission = nameof(Permission);
+    public const string Permission = Application.Abstractions.PermissionClaim.Type;
 }
 

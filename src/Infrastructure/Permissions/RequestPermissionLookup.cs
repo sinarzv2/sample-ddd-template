@@ -1,66 +1,19 @@
-using Application.Accounts.GetClaims;
 using Application.Abstractions;
 using MediatR;
+using ApplicationLookup = Application.Accounts.GetClaims.RequestPermissionLookup;
 
 namespace Infrastructure.Permissions;
 
+// Keep the existing Infrastructure entry point for callers of the legacy lookup API.
 public sealed class RequestPermissionLookup
 {
-    private readonly IMediator _mediator;
-    private readonly IEffectivePermissionCache? _cache;
-    private readonly Dictionary<(Guid UserId, string ClaimType), Task<PermissionSnapshot?>> _lookups = new();
+    private readonly ApplicationLookup _lookup;
 
     public RequestPermissionLookup(IMediator mediator, IEffectivePermissionCache? cache = null)
     {
-        _mediator = mediator;
-        _cache = cache;
+        _lookup = new ApplicationLookup(mediator, cache);
     }
 
-    public async Task<PermissionSnapshot?> GetAsync(Guid userId, string claimType, bool allowCaching,
-        CancellationToken cancellationToken)
-    {
-        if (!allowCaching || _cache is null)
-            return await LoadFromDatabase(userId, claimType, cancellationToken);
-
-        Task<PermissionSnapshot?> lookup;
-        lock (_lookups)
-        {
-            var key = (userId, claimType);
-            if (!_lookups.TryGetValue(key, out lookup!) ||
-                (lookup.IsCompletedSuccessfully && lookup.Result?.IsExpired == true))
-            {
-                lookup = LoadCacheable(userId, claimType, cancellationToken);
-                _lookups[key] = lookup;
-            }
-        }
-
-        var snapshot = await lookup;
-        return snapshot?.IsExpired == true
-            ? await LoadFromDatabase(userId, claimType, cancellationToken)
-            : snapshot;
-    }
-
-    private async Task<PermissionSnapshot?> LoadCacheable(Guid userId, string claimType, CancellationToken cancellationToken)
-    {
-        var snapshot = await _cache!.GetAsync(userId, claimType, async token =>
-        {
-            var permissions = await LoadFromDatabase(userId, claimType, token);
-            return permissions?.Values;
-        }, cancellationToken);
-
-        return snapshot ?? await LoadFromDatabase(userId, claimType, cancellationToken);
-    }
-
-    private async Task<PermissionSnapshot?> LoadFromDatabase(Guid userId, string claimType, CancellationToken cancellationToken)
-    {
-        var permissions = await _mediator.Send(new GetClaimsByTypeQuery
-        {
-            Type = claimType,
-            UserId = userId
-        }, cancellationToken);
-
-        return permissions.IsSuccess && permissions.Data is { } claims
-            ? new PermissionSnapshot(claims.Select(claim => claim.ClaimValue).Distinct(StringComparer.Ordinal).ToArray())
-            : null;
-    }
+    public Task<PermissionSnapshot?> GetAsync(Guid userId, string claimType, bool allowCaching,
+        CancellationToken cancellationToken) => _lookup.GetAsync(userId, claimType, allowCaching, cancellationToken);
 }

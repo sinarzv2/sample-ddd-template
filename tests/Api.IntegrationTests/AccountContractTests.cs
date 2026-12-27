@@ -4,6 +4,7 @@ using Application.Accounts.Refresh;
 using Application.Accounts.Revoke;
 using Application.Accounts.ChangePassword;
 using Application.Accounts.Dtos;
+using Application.Abstractions;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -202,6 +203,57 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
 
         await AssertError(response, status);
         mediator.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Revoke_uses_the_configured_permission_source_and_denies_failed_database_checks(bool useTokenClaim)
+    {
+        var callerId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        using var production = new TestingApiFactory("Production", new Dictionary<string, string?>
+        {
+            ["SiteSettings:UseTokenClaim"] = useTokenClaim.ToString()
+        });
+        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        var lookup = new Mock<IRequestPermissionLookup>(MockBehavior.Strict);
+        if (useTokenClaim)
+        {
+            mediator.Setup(m => m.Send(It.Is<RevokeTokenCommand>(c => c.UserId == targetId),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CommandResult(true));
+        }
+        else
+        {
+            lookup.Setup(p => p.HasPermissionAsync(callerId, "Account.Revoke", false, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("disposable lookup failure"));
+        }
+
+        using var host = production.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            ReplaceMediator(services, mediator.Object);
+            services.RemoveAll<IRequestPermissionLookup>();
+            services.AddScoped(_ => lookup.Object);
+        }));
+        using var client = CreateClient(host);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            IssueToken(host, "Account.Revoke", callerId.ToString()));
+
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{targetId}", null);
+
+        if (useTokenClaim)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            mediator.VerifyAll();
+            lookup.VerifyNoOtherCalls();
+        }
+        else
+        {
+            await AssertError(response, HttpStatusCode.Forbidden, Errors.AuthorizationFaild.CleanString());
+            lookup.VerifyAll();
+            mediator.VerifyNoOtherCalls();
+        }
     }
 
     [Fact]
