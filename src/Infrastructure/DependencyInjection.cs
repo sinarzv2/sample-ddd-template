@@ -26,6 +26,7 @@ public static class DependencyInjection
             if (provider.GetService<PermissionChangeInterceptor>() is { } changes)
                 options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
         });
+        services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<ApplicationDbContext>());
         services.AddScoped<IPermissionReader, PermissionReader>();
         services.AddScoped<IDiscountCouponRepository, DiscountCouponRepository>();
     }

@@ -7,6 +7,7 @@ using Domain.SeedWork;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence.Configuration.IdentityConfiguration;
 using Application.Abstractions;
+using Application.Abstractions.Persistence;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -16,7 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Infrastructure.Persistence;
 
 public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, IdentityRoleRecord, Guid,
-    UserClaimRecord, UserRoleRecord, UserLoginRecord, RoleClaimRecord, UserTokenRecord>
+    UserClaimRecord, UserRoleRecord, UserLoginRecord, RoleClaimRecord, UserTokenRecord>, IUnitOfWork
 {
     private readonly ICurrentUser _currentUser;
 

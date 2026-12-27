@@ -1,6 +1,7 @@
 ﻿using SharedKernel.Results;
 using Common.Resources;
 using Common.Resources.Messages;
+using Domain.Aggregates.DiscountCoupons.Events;
 using Domain.Aggregates.DiscountCoupons.ValueObjects;
 using Domain.SeedWork;
 
@@ -10,6 +11,16 @@ public class DiscountCoupon : AggregateRoot
 {
     public static FluentResult<DiscountCoupon> Create(
         int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo, DateTime? businessDate = null)
+    {
+        var result = ValidateAndBuild(discountPercent, validDateFrom, validDateTo, businessDate);
+        if (result.IsSuccess)
+            result.Data.RaiseDomainEvent(new DiscountCouponCreatedEvent(result.Data.Id));
+
+        return result;
+    }
+
+    private static FluentResult<DiscountCoupon> ValidateAndBuild(
+        int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo, DateTime? businessDate)
     {
         var result = new FluentResult<DiscountCoupon>();
 
@@ -72,7 +83,7 @@ public class DiscountCoupon : AggregateRoot
     public FluentResult Update
         (int? discountPercent, DateTime? validDateFrom, DateTime? validDateTo, DateTime? businessDate = null)
     {
-        var result = Create(discountPercent, validDateFrom, validDateTo, businessDate);
+        var result = ValidateAndBuild(discountPercent, validDateFrom, validDateTo, businessDate);
 
         if (result.Errors.Any())
         {
