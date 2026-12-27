@@ -1,4 +1,4 @@
-using Common.Constant;
+using Infrastructure.Identity;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
 using Microsoft.AspNetCore.Identity;

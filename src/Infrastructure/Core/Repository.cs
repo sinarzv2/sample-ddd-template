@@ -1,4 +1,4 @@
-﻿using Infrastructure.Persistance;
+﻿using Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
 

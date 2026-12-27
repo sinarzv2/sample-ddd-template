@@ -1,4 +1,4 @@
-﻿using Common.Models;
+﻿using SharedKernel.Results;
 using Domain.Aggregates.Orders.ValueObjects;
 using Domain.Aggregates.Products;
 using Domain.SeedWork;

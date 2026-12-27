@@ -1,7 +1,8 @@
-﻿using Common.Constant;
-using Common.Models;
+﻿using Infrastructure.Identity;
+using SharedKernel.Results;
+using Infrastructure.Configuration;
 using Common.Resources.Messages;
-using Common.Utilities;
+using Api.Common.Authentication;
 using Infrastructure.Permissions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;

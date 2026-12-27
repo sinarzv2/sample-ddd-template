@@ -1,7 +1,7 @@
-﻿using Application.Abstractions;
-using Application.AccountApplication.Dtos;
-using Common.Constant;
-using Common.Models;
+﻿using Application.Accounts.Dtos;
+using Application.Abstractions;
+using SharedKernel.Results;
+using Infrastructure.Configuration;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;

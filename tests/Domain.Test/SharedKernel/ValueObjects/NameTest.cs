@@ -1,7 +1,7 @@
 ﻿using Common.Resources.Messages;
 using Common.Resources;
 using Domain.SharedKernel.ValueObjects;
-using Common.Utilities;
+using SharedKernel.Utilities;
 
 namespace Domain.Test.SharedKernel.ValueObjects;
 

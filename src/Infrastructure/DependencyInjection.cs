@@ -1,9 +1,9 @@
 using Application.Abstractions;
-using Common.Models;
+using Infrastructure.Configuration;
 using Infrastructure.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Permissions;
-using Infrastructure.Persistance;
+using Infrastructure.Persistence;
 using Infrastructure.Seeding;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;

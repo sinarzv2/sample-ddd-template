@@ -1,7 +1,7 @@
-using Common.Models;
+using SharedKernel.Results;
 using Common.Resources;
 using Common.Resources.Messages;
-using Common.Utilities;
+using SharedKernel.Utilities;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SharedKernel.Enumerations;

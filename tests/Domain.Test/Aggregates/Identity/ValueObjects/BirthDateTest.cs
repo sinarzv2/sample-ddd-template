@@ -1,6 +1,7 @@
-﻿using Common.Resources;
+﻿using SharedKernel.Utilities;
+using Common.Resources;
 using Common.Resources.Messages;
-using Common.Utilities;
+using Domain.Test;
 using Domain.Aggregates.Identity.ValueObjects;
 
 namespace Domain.Test.Aggregates.Identity.ValueObjects;

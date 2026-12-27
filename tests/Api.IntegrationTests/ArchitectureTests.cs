@@ -1,0 +1,86 @@
+using System.Reflection;
+using System.Xml.Linq;
+using Api.Controllers;
+using Domain.SeedWork;
+using Microsoft.AspNetCore.Mvc;
+using NetArchTest.Rules;
+using SharedKernel.Results;
+using Xunit;
+
+namespace Api.IntegrationTests;
+
+public sealed class ArchitectureTests
+{
+    [Theory]
+    [InlineData("SharedKernel")]
+    [InlineData("Domain", "SharedKernel")]
+    [InlineData("Application", "Domain")]
+    public void Inner_projects_reference_only_their_allowed_projects(string project, params string[] allowed)
+    {
+        var root = FindSourceRoot();
+        var projectFile = Path.Combine(root, project, project + ".csproj");
+        var xml = XDocument.Load(projectFile);
+        var references = xml.Descendants("ProjectReference")
+            .Select(reference => Path.GetFullPath(reference.Attribute("Include")!.Value.Replace('\\', '/'),
+                Path.GetDirectoryName(projectFile)!))
+            .OrderBy(path => path, StringComparer.Ordinal);
+        var expected = allowed.Select(name => Path.Combine(root, name, name + ".csproj"))
+            .OrderBy(path => path, StringComparer.Ordinal);
+
+        Assert.Equal(expected, references);
+        if (project is "SharedKernel" or "Domain")
+        {
+            Assert.Empty(xml.Descendants("PackageReference"));
+            Assert.Empty(xml.Descendants("FrameworkReference"));
+            Assert.Empty(xml.Descendants("Reference"));
+        }
+    }
+
+    [Fact]
+    public void Domain_and_SharedKernel_use_only_inner_and_base_class_library_assemblies()
+    {
+        AssertOnlyBaseClassLibraryReferences(typeof(FluentResult).Assembly);
+        AssertOnlyBaseClassLibraryReferences(typeof(IDomainEvent).Assembly, "SharedKernel");
+    }
+
+    [Fact]
+    public void Application_does_not_reference_outer_assemblies()
+    {
+        var references = typeof(Application.DependencyInjection).Assembly.GetReferencedAssemblies();
+        Assert.DoesNotContain(references, reference => reference.Name is "Api" or "Infrastructure");
+    }
+
+    [Fact]
+    public void Controllers_do_not_depend_on_Entity_Framework_or_the_application_DbContext()
+    {
+        var result = Types.InAssembly(typeof(BaseController).Assembly).That()
+            .ResideInNamespaceStartingWith("Api.Controllers").Or().Inherit(typeof(ControllerBase)).ShouldNot()
+            .HaveDependencyOnAny("Microsoft.EntityFrameworkCore", "Infrastructure.Persistence.ApplicationDbContext")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
+    }
+
+    private static void AssertOnlyBaseClassLibraryReferences(Assembly assembly, params string[] allowed)
+    {
+        Assert.All(assembly.GetReferencedAssemblies(), reference =>
+        {
+            var name = reference.Name!;
+            Assert.True(name is "System" or "netstandard" || name.StartsWith("System.", StringComparison.Ordinal) ||
+                        allowed.Contains(name), $"{assembly.GetName().Name} references {name}.");
+        });
+    }
+
+    private static string FindSourceRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null;
+             directory = directory.Parent)
+        {
+            var source = Path.Combine(directory.FullName, "src");
+            if (File.Exists(Path.Combine(source, "Domain", "Domain.csproj")))
+                return source;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the solution source directory.");
+    }
+}

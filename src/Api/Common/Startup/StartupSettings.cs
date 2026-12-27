@@ -1,5 +1,5 @@
 using System.Text;
-using Common.Models;
+using Infrastructure.Configuration;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;

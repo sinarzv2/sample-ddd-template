@@ -1,5 +1,5 @@
-using Application.AccountApplication.Dtos;
-using Common.Models;
+using Application.Accounts.Dtos;
+using SharedKernel.Results;
 using Domain.Aggregates.Identity;
 
 namespace Application.Abstractions;

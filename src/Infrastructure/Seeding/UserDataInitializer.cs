@@ -1,4 +1,4 @@
-using Common.Constant;
+using Infrastructure.Identity;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Infrastructure.Identity.Persistence;

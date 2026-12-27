@@ -1,12 +1,17 @@
+using Application.Accounts.Login;
+using Application.Accounts.Register;
+using Application.Accounts.Refresh;
+using Application.Accounts.Revoke;
+using Application.Accounts.ChangePassword;
+using Application.Accounts.GetClaims;
+using Application.Accounts.Dtos;
 using Infrastructure;
 using Application.Abstractions;
-using Application.AccountApplication.Commands;
-using Application.AccountApplication.Dtos;
-using Application.AccountApplication.EventHandlers;
-using Application.AccountApplication.Queries;
-using Common.Models;
+using SharedKernel.Results;
+using Infrastructure.Configuration;
 using Domain.Aggregates.Identity.Events;
-using Infrastructure.Persistance;
+using Infrastructure.Persistence;
+using Application.Messaging;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -104,7 +109,7 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
             services.GetRequiredService<IRequestHandler<RevokeTokenCommand, FluentResult>>());
         Assert.IsType<GetClaimsByTypeQueryHandler>(
             services.GetRequiredService<IRequestHandler<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>());
-        Assert.Contains(services.GetServices<INotificationHandler<UserPasswordChangedEvent>>(),
+        Assert.Contains(services.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>(),
             handler => handler is UserPasswordChangedEventHandler);
     }
 }

@@ -1,4 +1,4 @@
-﻿using Common.Models;
+﻿using SharedKernel.Results;
 using Common.Resources;
 using Common.Resources.Messages;
 using Domain.SharedKernel.ValueObjects;

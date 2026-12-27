@@ -1,6 +1,6 @@
-﻿using Application.Abstractions;
-using Application.AccountApplication.Dtos;
-using Infrastructure.Persistance;
+﻿using Application.Accounts.GetClaims;
+using Application.Abstractions;
+using Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Permissions;

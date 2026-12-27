@@ -1,5 +1,4 @@
-using Infrastructure.Persistance;
-using MediatR;
+using Infrastructure.Persistence;
 using Application.Abstractions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -22,7 +21,7 @@ public sealed class DiscountCouponPersistenceTests
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseSqlServer(connection.ConnectionString)
             .Options;
-        await using var db = new ApplicationDbContext(options, Mock.Of<ICurrentUser>(), Mock.Of<IMediator>());
+        await using var db = new ApplicationDbContext(options, Mock.Of<ICurrentUser>(), Mock.Of<IDomainEventPublisher>());
 
         var today = DateTime.Today;
         var activeId = Guid.NewGuid();

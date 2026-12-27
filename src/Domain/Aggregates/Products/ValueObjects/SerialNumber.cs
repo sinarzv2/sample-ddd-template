@@ -1,7 +1,7 @@
-﻿using Common.Models;
+﻿using SharedKernel.Results;
 using Common.Resources;
 using Common.Resources.Messages;
-using Common.Utilities;
+using SharedKernel.Utilities;
 using Domain.SeedWork;
 using System.Text.RegularExpressions;
 

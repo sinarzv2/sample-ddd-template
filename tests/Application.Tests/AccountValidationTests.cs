@@ -1,9 +1,9 @@
-using Application.AccountApplication.Commands;
-using Application.AccountApplication.Dtos;
-using Application.AccountApplication.Validators;
+using Application.Accounts.Login;
+using Application.Accounts.Refresh;
+using Application.Accounts.Dtos;
 using Application.Common;
 using Application.Common.Exceptions;
-using Common.Models;
+using SharedKernel.Results;
 using Xunit;
 
 namespace Application.Tests;

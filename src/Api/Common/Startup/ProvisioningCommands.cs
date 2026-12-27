@@ -1,10 +1,10 @@
 using System.Data;
 using System.Globalization;
-using Api.Extentions;
+using Api.Extensions;
 using Application;
 using Domain.Aggregates.Identity;
 using Infrastructure;
-using Infrastructure.Persistance;
+using Infrastructure.Persistence;
 using Infrastructure.Seeding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;

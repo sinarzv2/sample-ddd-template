@@ -1,10 +1,9 @@
 using Application.Abstractions;
-using Common.Constant;
-using Common.Models;
+using SharedKernel.Results;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
-using Infrastructure.Persistance;
+using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 
 namespace Infrastructure.Identity;

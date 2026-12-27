@@ -1,9 +1,9 @@
 using Api.Common.Middlewares;
 using Api.Common.Startup;
-using Api.Extentions;
+using Api.Extensions;
 using Application;
 using Autofac.Extensions.DependencyInjection;
-using Common.Models;
+using Infrastructure.Configuration;
 using Infrastructure;
 
 if (ProvisioningCommands.IsCommand(args))

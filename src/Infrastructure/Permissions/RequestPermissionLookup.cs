@@ -1,5 +1,5 @@
+using Application.Accounts.GetClaims;
 using Application.Abstractions;
-using Application.AccountApplication.Queries;
 using MediatR;
 
 namespace Infrastructure.Permissions;

@@ -1,4 +1,4 @@
-﻿using Common.Utilities;
+﻿using Domain.Test;
 using Domain.SharedKernel.ValueObjects;
 
 namespace Domain.Test.SharedKernel.ValueObjects;

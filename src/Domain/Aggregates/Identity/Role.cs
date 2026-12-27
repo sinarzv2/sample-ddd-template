@@ -1,4 +1,4 @@
-﻿using Common.Models;
+﻿using SharedKernel.Results;
 using Domain.SeedWork;
 using Domain.SharedKernel.ValueObjects;
 

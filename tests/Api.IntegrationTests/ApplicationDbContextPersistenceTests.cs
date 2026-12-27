@@ -4,8 +4,7 @@ using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Core;
 using Infrastructure.Identity.Persistence;
-using Infrastructure.Persistance;
-using MediatR;
+using Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -58,7 +57,7 @@ public sealed class ApplicationDbContextPersistenceTests
     public Task MissingIdsAndAuditFieldsAcrossSaveOverloads() => WithDatabase(async options =>
     {
         var currentUser = new TestCurrentUser { Name = "creator" };
-        await using var db = new ApplicationDbContext(options, currentUser, Mock.Of<IPublisher>());
+        await using var db = new ApplicationDbContext(options, currentUser, Mock.Of<IDomainEventPublisher>());
         var repository = new Repository<Province>(db);
         try
         {
@@ -106,7 +105,7 @@ public sealed class ApplicationDbContextPersistenceTests
     [PersistenceSqlServerFact]
     public Task FailedSaveRetainsEventsForSuccessfulRetry() => WithDatabase(async options =>
     {
-        var publisher = new Mock<IPublisher>();
+        var publisher = new Mock<IDomainEventPublisher>();
         await using var db = CreateContext(options, publisher.Object);
         var user = NewUser();
         var notification = user.RaisePasswordChangedEvent();
@@ -115,7 +114,7 @@ public sealed class ApplicationDbContextPersistenceTests
         db.Users.Add(record);
 
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-        publisher.Verify(p => p.Publish(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+        publisher.Verify(p => p.PublishAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Same(notification, Assert.Single(user.DomainEvents));
         await using var reader = CreateContext(options);
         Assert.Empty(await reader.Users.ToListAsync());
@@ -123,7 +122,7 @@ public sealed class ApplicationDbContextPersistenceTests
         record.UserName = "valid-user";
         Assert.True(await db.SaveChangesAsync() > 0);
         Assert.Equal(0, await db.SaveChangesAsync());
-        publisher.Verify(p => p.Publish((object)notification, CancellationToken.None), Times.Once);
+        publisher.Verify(p => p.PublishAsync(notification, CancellationToken.None), Times.Once);
         Assert.Empty(user.DomainEvents);
         Assert.Single(await reader.Users.ToListAsync());
     });
@@ -136,8 +135,8 @@ public sealed class ApplicationDbContextPersistenceTests
         var next = user.RaisePasswordChangedEvent();
         var record = NewRecord(user);
         var committedRowSeen = false;
-        var publisher = new Mock<IPublisher>();
-        publisher.Setup(p => p.Publish((object)failed, CancellationToken.None)).Returns(async () =>
+        var publisher = new Mock<IDomainEventPublisher>();
+        publisher.Setup(p => p.PublishAsync(failed, CancellationToken.None)).Returns(async () =>
         {
             await using var reader = CreateContext(options);
             committedRowSeen = await reader.Users.AnyAsync(saved => saved.Id == record.Id).ConfigureAwait(false);
@@ -151,8 +150,8 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.True(committedRowSeen);
         Assert.Empty(user.DomainEvents);
         Assert.Equal(0, await db.SaveChangesAsync());
-        publisher.Verify(p => p.Publish((object)failed, CancellationToken.None), Times.Once);
-        publisher.Verify(p => p.Publish((object)next, CancellationToken.None), Times.Once);
+        publisher.Verify(p => p.PublishAsync(failed, CancellationToken.None), Times.Once);
+        publisher.Verify(p => p.PublishAsync(next, CancellationToken.None), Times.Once);
         Assert.Single(logger.Invocations.Where(call => call.Method.Name == nameof(ILogger.Log) &&
             Equals(call.Arguments[0], LogLevel.Error)));
         await using var check = CreateContext(options);
@@ -162,7 +161,7 @@ public sealed class ApplicationDbContextPersistenceTests
     [PersistenceSqlServerFact]
     public Task ExplicitTransactionPublishesAfterCommitAndDiscardsOnRollback() => WithDatabase(async options =>
     {
-        var publisher = new Mock<IPublisher>();
+        var publisher = new Mock<IDomainEventPublisher>();
         await using var db = CreateContext(options, publisher.Object);
         var rolledBack = NewUser();
         var discarded = rolledBack.RaisePasswordChangedEvent();
@@ -177,7 +176,7 @@ public sealed class ApplicationDbContextPersistenceTests
         var published = committed.RaisePasswordChangedEvent();
         var record = NewRecord(committed);
         string? nameAtPublication = null;
-        publisher.Setup(p => p.Publish((object)published, CancellationToken.None)).Returns(async () =>
+        publisher.Setup(p => p.PublishAsync(published, CancellationToken.None)).Returns(async () =>
         {
             await using var reader = CreateContext(options);
             nameAtPublication = (await reader.Users.SingleAsync()).UserName;
@@ -189,21 +188,21 @@ public sealed class ApplicationDbContextPersistenceTests
             await db.SaveChangesAsync();
             record.UserName = "updated-user";
             await db.SaveChangesAsync();
-            publisher.Verify(p => p.Publish(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+            publisher.Verify(p => p.PublishAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()), Times.Never);
             return true;
         }, commit => commit, CancellationToken.None));
 
         Assert.Equal("updated-user", nameAtPublication);
         Assert.Equal(0, await db.SaveChangesAsync());
-        publisher.Verify(p => p.Publish((object)published, CancellationToken.None), Times.Once);
-        publisher.Verify(p => p.Publish((object)discarded, CancellationToken.None), Times.Never);
+        publisher.Verify(p => p.PublishAsync(published, CancellationToken.None), Times.Once);
+        publisher.Verify(p => p.PublishAsync(discarded, CancellationToken.None), Times.Never);
         await using var check = CreateContext(options);
         Assert.Equal(record.Id, (await check.Users.SingleAsync()).Id);
     });
 
-    private static ApplicationDbContext CreateContext(DbContextOptions options, IPublisher? publisher = null,
+    private static ApplicationDbContext CreateContext(DbContextOptions options, IDomainEventPublisher? publisher = null,
         ILogger<ApplicationDbContext>? logger = null) =>
-        new(options, Mock.Of<ICurrentUser>(), publisher ?? Mock.Of<IPublisher>(), logger);
+        new(options, Mock.Of<ICurrentUser>(), publisher ?? Mock.Of<IDomainEventPublisher>(), logger);
 
     private static User NewUser()
     {

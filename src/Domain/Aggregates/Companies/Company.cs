@@ -1,4 +1,4 @@
-﻿using Common.Utilities;
+﻿using SharedKernel.Utilities;
 using Domain.Aggregates.Companies.ValueObjects;
 using Domain.SeedWork;
 

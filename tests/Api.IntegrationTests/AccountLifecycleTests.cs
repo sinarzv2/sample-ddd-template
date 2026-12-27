@@ -1,3 +1,10 @@
+using Application.Accounts.Login;
+using Application.Accounts.Register;
+using Application.Accounts.Refresh;
+using Application.Accounts.Revoke;
+using Application.Accounts.ChangePassword;
+using Application.Accounts.GetClaims;
+using Application.Accounts.Dtos;
 using System.Security.Claims;
 using System.Data.Common;
 using System.Net;
@@ -6,18 +13,18 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Application.AccountApplication.Commands;
-using Application.AccountApplication.Dtos;
 using Application.Common.Exceptions;
 using Application.Abstractions;
-using Common.Constant;
-using Common.Models;
+using Infrastructure.Identity;
+using SharedKernel.Results;
+using Infrastructure.Configuration;
 using Common.Resources.Messages;
-using Common.Utilities;
+using SharedKernel.Utilities;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.Events;
 using Infrastructure.Identity.Persistence;
-using Infrastructure.Persistance;
+using Infrastructure.Persistence;
+using Application.Messaging;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -65,7 +72,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
             services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(_connectionString)
                 .AddInterceptors(new SqliteFunctions(), _concurrentSaves));
-            services.AddSingleton<INotificationHandler<UserPasswordChangedEvent>>(_recorder);
+            services.AddSingleton<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>(_recorder);
         }));
 
     public async Task DisposeAsync()
@@ -543,16 +550,16 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         }
     }
 
-    private sealed class PasswordChangeRecorder : INotificationHandler<UserPasswordChangedEvent>
+    private sealed class PasswordChangeRecorder : INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>
     {
         public int Count { get; private set; }
         public UserPasswordChangedEvent? LastNotification { get; private set; }
         public Func<Task>? OnPublished { get; set; }
 
-        public Task Handle(UserPasswordChangedEvent notification, CancellationToken cancellationToken)
+        public Task Handle(DomainEventNotification<UserPasswordChangedEvent> notification, CancellationToken cancellationToken)
         {
             Count++;
-            LastNotification = notification;
+            LastNotification = notification.Event;
             return OnPublished?.Invoke() ?? Task.CompletedTask;
         }
     }

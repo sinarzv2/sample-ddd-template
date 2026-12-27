@@ -1,4 +1,4 @@
-using Application.AccountApplication.Dtos;
+using Application.Accounts.GetClaims;
 
 namespace Application.Abstractions;
 

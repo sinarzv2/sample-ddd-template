@@ -1,5 +1,5 @@
 ﻿using Application.Common.Exceptions;
-using Common.Models;
+using SharedKernel.Results;
 using Common.Resources.Messages;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.IdentityModel.Tokens;

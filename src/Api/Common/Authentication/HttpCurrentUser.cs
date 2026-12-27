@@ -1,5 +1,4 @@
 using Application.Abstractions;
-using Common.Utilities;
 
 namespace Api.Common.Authentication;
 
