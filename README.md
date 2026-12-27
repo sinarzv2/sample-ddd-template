@@ -95,7 +95,7 @@ Docker Desktop 4.103.0 with WSL 2 and Compose 5.8.1 was tested with a disposable
 
 ### Configure and run the Windows API
 
-Compose reads `.env` for its containers. Supply the connection settings and credentials separately to the host API through the current PowerShell session or Development User Secrets. Use the same credentials and published ports as Compose. The API project targets .NET 7 and already has a User Secrets ID. Its Development settings load User Secrets from outside the repository. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-7.0)
+Compose reads `.env` for its containers. Supply the connection settings and credentials separately to the host API through the current PowerShell session or Development User Secrets. Use the same credentials and published ports as Compose. The API project targets .NET 11 and already has a User Secrets ID. Its Development settings load User Secrets from outside the repository. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-11.0)
 
 ```powershell
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
@@ -123,7 +123,7 @@ $env:SiteSettings__RedisSettings__Password = Read-Host -MaskInput 'Local Redis p
 } | ConvertTo-Json -Compress | dotnet user-secrets set --project src/Api
 ```
 
-Run the User Secrets setup once for each local environment. Rerunning it rotates both local JWT keys. User Secrets are intended for development and are stored unencrypted in the user profile. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-7.0)
+Run the User Secrets setup once for each local environment. Rerunning it rotates both local JWT keys. User Secrets are intended for development and are stored unencrypted in the user profile. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-11.0)
 
 `SiteSettings__RedisSettings__Password`, when nonempty, sets the Redis connection password and takes precedence over any `password=` option in `SiteSettings__RedisSettings__Connection`. The built-in in-memory cache is selected when `SiteSettings__RedisSettings__IsEnabled=false`.
 
@@ -156,10 +156,12 @@ Stop the host API with Ctrl+C, then run `docker compose --profile logging down`.
 
 ## Build and test
 
-With the .NET 7 SDK installed, run these commands from the repository root.
+With the .NET 11 SDK specified in `global.json` installed, run these commands from the repository root.
 
 ```sh
-dotnet build sample-ddd-template.sln -c Release
+dotnet --version
+dotnet restore sample-ddd-template.sln
+dotnet build sample-ddd-template.sln -c Release --no-restore
 dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
 dotnet test sample-ddd-template.sln -c Release --no-build
 ```
@@ -169,6 +171,14 @@ The test projects are `tests/Domain.Tests/Domain.Tests.csproj`,
 `tests/Api.IntegrationTests/Api.IntegrationTests.csproj`. Linux CI runs these commands
 on a case-sensitive filesystem. Tests that require SQL Server or Redis are opt-in
 and require disposable instances.
+
+With the API startup settings supplied as described above, compare the SQL Server
+model to its migration snapshot with the repository's EF tool.
+
+```sh
+dotnet tool restore
+dotnet ef migrations has-pending-model-changes --project src/Infrastructure --startup-project src/Api --configuration Release --no-build
+```
 
 ### Audit persisted coupons and place names
 

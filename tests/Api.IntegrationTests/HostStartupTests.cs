@@ -15,6 +15,7 @@ using Application.Messaging;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,7 +41,12 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
 
         using var scope = production.Services.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database;
-        Assert.Equal(configuration.GetConnectionString("SqlServer"), database.GetConnectionString());
+        var configuredConnection = new SqlConnectionStringBuilder(configuration.GetConnectionString("SqlServer"));
+        var contextConnection = new SqlConnectionStringBuilder(database.GetConnectionString());
+        Assert.Equal(configuredConnection.DataSource, contextConnection.DataSource);
+        Assert.Equal(configuredConnection.InitialCatalog, contextConnection.InitialCatalog);
+        Assert.Equal(configuredConnection.IntegratedSecurity, contextConnection.IntegratedSecurity);
+        Assert.Equal(configuredConnection.ConnectTimeout, contextConnection.ConnectTimeout);
 
         var jwtOptions = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
             .Get(JwtBearerDefaults.AuthenticationScheme);
