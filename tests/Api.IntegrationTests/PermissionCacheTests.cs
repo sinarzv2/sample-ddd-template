@@ -482,9 +482,9 @@ public sealed class PermissionServicesFactAttribute : FactAttribute
 {
     public PermissionServicesFactAttribute(bool needsDocker = false)
     {
-        if (Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL") is null ||
-            Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS") is null ||
-            (needsDocker && Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER") is null))
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")) ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS")) ||
+            (needsDocker && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER"))))
             Skip = "Requires disposable SQL Server and Redis. The outage test also requires the Redis Docker container name.";
     }
 }

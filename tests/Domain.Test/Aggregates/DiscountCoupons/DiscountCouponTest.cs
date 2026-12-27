@@ -16,19 +16,8 @@ public class DiscountCouponTest
 
         Assert.False(result.IsSuccess);
 
-        var errorMessage = string.Format(Validations.Required, DataDictionary.DiscountPercent);
-
-        Assert.Equal(errorMessage, result.Errors[0]);
-      
-        errorMessage = string.Format(Validations.Required, DataDictionary.ValidDateFrom);
-
-        Assert.Equal(errorMessage, result.Errors[1]);
-     
-        errorMessage = string.Format(Validations.Required, DataDictionary.ValidDateTo);
-
-        Assert.Equal(errorMessage, result.Errors[2]);
-       
-        Assert.Equal(expected: 3, result.Errors.Count);
+        AssertMissingFields(result.Errors);
+        Assert.Null(result.Data);
     }
 
     [Fact]
@@ -40,9 +29,8 @@ public class DiscountCouponTest
 
         var errorMessage = string.Format(Validations.GreaterThanOrEqualTo_TwoFields, DataDictionary.ValidDateTo, DataDictionary.ValidDateFrom);
 
-        Assert.Equal(errorMessage.CleanString(), result.Errors[0]);
-
-        Assert.Single(result.Errors);
+        Assert.Equal(errorMessage.CleanString(), Assert.Single(result.Errors));
+        Assert.Null(result.Data);
     }
 
     [Fact]
@@ -94,19 +82,10 @@ public class DiscountCouponTest
 
         Assert.False(result.IsSuccess);
        
-        var errorMessage = string.Format(Validations.Required, DataDictionary.DiscountPercent);
-
-        Assert.Equal(errorMessage, result.Errors[0]);
-  
-        errorMessage = string.Format(Validations.Required, DataDictionary.ValidDateFrom);
-
-        Assert.Equal(errorMessage, result.Errors[1]);
-      
-        errorMessage = string.Format(Validations.Required, DataDictionary.ValidDateTo);
-
-        Assert.Equal(errorMessage, result.Errors[2]);
-       
-        Assert.Equal(3, result.Errors.Count);
+        AssertMissingFields(result.Errors);
+        Assert.Equal(50, discountCoupon.DiscountPercent.Value);
+        Assert.Equal(BusinessDate.AddDays(1).Date, discountCoupon.ValidDateFrom.Value);
+        Assert.Equal(BusinessDate.AddDays(2).Date, discountCoupon.ValidDateTo.Value);
     }
 
     [Fact]
@@ -127,9 +106,10 @@ public class DiscountCouponTest
 
         var errorMessage = string.Format(Validations.GreaterThanOrEqualTo_TwoFields, DataDictionary.ValidDateTo, DataDictionary.ValidDateFrom);
 
-        Assert.Equal(errorMessage.CleanString(), result.Errors[0]);
-
-        Assert.Single(result.Errors);
+        Assert.Equal(errorMessage.CleanString(), Assert.Single(result.Errors));
+        Assert.Equal(50, discountCoupon.DiscountPercent.Value);
+        Assert.Equal(BusinessDate.AddDays(1).Date, discountCoupon.ValidDateFrom.Value);
+        Assert.Equal(BusinessDate.AddDays(2).Date, discountCoupon.ValidDateTo.Value);
     }
 
     [Fact]
@@ -192,5 +172,34 @@ public class DiscountCouponTest
         Assert.Equal(50, coupon.DiscountPercent.Value);
         Assert.Equal(yesterday, coupon.ValidDateFrom.Value);
         Assert.Equal(tomorrow, coupon.ValidDateTo.Value);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(100)]
+    public void Create_InclusivePercentLimitsAndSameCalendarDay_AreAccepted(int percent)
+    {
+        var midnight = new DateTime(2040, 3, 1);
+        var endOfPreviousDay = midnight.AddTicks(-1);
+
+        var accepted = DiscountCoupon.Create(percent, endOfPreviousDay, endOfPreviousDay.Date,
+            businessDate: endOfPreviousDay);
+        var rejected = DiscountCoupon.Create(percent, endOfPreviousDay, midnight, businessDate: midnight);
+
+        Assert.True(accepted.IsSuccess);
+        Assert.Equal(percent, accepted.Data.DiscountPercent.Value);
+        Assert.Equal(endOfPreviousDay.Date, accepted.Data.ValidDateFrom.Value);
+        Assert.Equal(endOfPreviousDay.Date, accepted.Data.ValidDateTo.Value);
+        Assert.False(rejected.IsSuccess);
+        Assert.Equal(string.Format(Validations.GreaterThanOrEqualTo_FieldValue,
+            DataDictionary.ValidDateFrom, DataDictionary.CurrentDate).CleanString(), Assert.Single(rejected.Errors));
+    }
+
+    private static void AssertMissingFields(IReadOnlyList<string> errors)
+    {
+        Assert.Equal(3, errors.Count);
+        Assert.Contains(string.Format(Validations.Required, DataDictionary.DiscountPercent), errors);
+        Assert.Contains(string.Format(Validations.Required, DataDictionary.ValidDateFrom), errors);
+        Assert.Contains(string.Format(Validations.Required, DataDictionary.ValidDateTo), errors);
     }
 }

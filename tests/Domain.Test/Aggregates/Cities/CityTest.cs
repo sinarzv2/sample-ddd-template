@@ -17,14 +17,9 @@ public class CityTest
 
         Assert.False(result.IsSuccess);
 
-        var errorMessage = string.Format(Validations.Required, DataDictionary.Province);
-
-        Assert.Equal(errorMessage, result.Errors[0]);
-
-        errorMessage = string.Format(Validations.Required, DataDictionary.Name);
-
-        Assert.Equal(errorMessage, result.Errors[1]);
-
+        Assert.Contains(string.Format(Validations.Required, DataDictionary.Province), result.Errors);
+        Assert.Contains(string.Format(Validations.Required, DataDictionary.Name), result.Errors);
+        Assert.Null(result.Data);
         Assert.Empty(result.Successes);
         Assert.Equal(2, result.Errors.Count);
     }
@@ -45,9 +40,8 @@ public class CityTest
      
         var errorMessage = string.Format(Validations.Required, DataDictionary.Name);
 
-        Assert.Equal(errorMessage, result.Errors[0]);
-    
-        Assert.Single(result.Errors);
+        Assert.Equal(errorMessage, Assert.Single(result.Errors));
+        Assert.Null(result.Data);
         Assert.Empty(result.Successes);
     }
 
@@ -82,6 +76,7 @@ public class CityTest
         var provinceResult = Province.Create("My Province");
 
         var cityResult = City.Create(provinceResult.Data, "My City");
+        Assert.True(cityResult.IsSuccess);
 
         var result = cityResult.Data.Update(name);
 
@@ -90,11 +85,10 @@ public class CityTest
       
         var errorMessage = string.Format(Validations.Required, DataDictionary.Name);
 
-        Assert.Equal(errorMessage, result.Errors[0]);
-        
-        Assert.Single(result.Errors);
+        Assert.Equal(errorMessage, Assert.Single(result.Errors));
         Assert.Empty(result.Successes);
-        
+        Assert.Equal("My City", cityResult.Data.Name.Value);
+        Assert.Same(provinceResult.Data, cityResult.Data.Province);
     }
 
 

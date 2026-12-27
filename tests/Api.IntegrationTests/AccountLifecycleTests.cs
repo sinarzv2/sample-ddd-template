@@ -84,15 +84,24 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Permission_changes_follow_the_configured_source(bool useTokenClaim, bool redisEnabled)
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Permission_changes_follow_the_configured_source_without_redis(bool useTokenClaim) =>
+        AssertPermissionChanges(useTokenClaim, redisEnabled: false);
+
+    [LifecycleRedisFact]
+    public Task Permission_changes_follow_database_claims_with_redis() =>
+        AssertPermissionChanges(useTokenClaim: false, redisEnabled: true);
+
+    [LifecycleRedisFact]
+    public Task Permission_changes_follow_token_claims_with_redis() =>
+        AssertPermissionChanges(useTokenClaim: true, redisEnabled: true);
+
+    private async Task AssertPermissionChanges(bool useTokenClaim, bool redisEnabled)
     {
         const string permission = "WeatherForecast.Get";
         var claim = new Claim(ConstantClaim.Permission, permission);
-        var redisEndpoint = Environment.GetEnvironmentVariable("STEP6_TEST_REDIS_ENDPOINT");
+        var redisEndpoint = Environment.GetEnvironmentVariable(LifecycleRedisFactAttribute.EndpointVariable);
         var redisPassword = Environment.GetEnvironmentVariable("STEP6_TEST_REDIS_PASSWORD");
         using var factory = new TestingApiFactory("Testing", new Dictionary<string, string?>
         {
@@ -114,17 +123,13 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.True((await roles.AddClaimAsync(role, claim)).Succeeded);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueAccessToken());
 
-        // Exercise the configured cache when a disposable Redis server is supplied.
         // A legacy entry must never authorize a request after a database permission is removed.
-        if (!redisEnabled || redisEndpoint is not null)
-        {
-            var cache = host.Services.GetRequiredService<IDistributedCache>();
-            var cacheKey = CacheKeys.ClaimsKey(ConstantClaim.Permission, user.Id);
-            var cachedClaim = JsonSerializer.Serialize(new[] { new ClaimDto { ClaimType = claim.Type, ClaimValue = claim.Value } });
-            await cache.SetStringAsync(cacheKey, cachedClaim,
-                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
-            Assert.True(await cache.GetStringAsync(cacheKey) == cachedClaim);
-        }
+        var cache = host.Services.GetRequiredService<IDistributedCache>();
+        var cacheKey = CacheKeys.ClaimsKey(ConstantClaim.Permission, user.Id);
+        var cachedClaim = JsonSerializer.Serialize(new[] { new ClaimDto { ClaimType = claim.Type, ClaimValue = claim.Value } });
+        await cache.SetStringAsync(cacheKey, cachedClaim,
+            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
+        Assert.Equal(cachedClaim, await cache.GetStringAsync(cacheKey));
 
         await AssertPermission(HttpStatusCode.OK);
         Assert.True((await roles.RemoveClaimAsync(role, claim)).Succeeded);
@@ -562,5 +567,16 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             LastNotification = notification.Event;
             return OnPublished?.Invoke() ?? Task.CompletedTask;
         }
+    }
+}
+
+public sealed class LifecycleRedisFactAttribute : FactAttribute
+{
+    internal const string EndpointVariable = "STEP6_TEST_REDIS_ENDPOINT";
+
+    public LifecycleRedisFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EndpointVariable)))
+            Skip = $"Set {EndpointVariable} to a disposable Redis endpoint.";
     }
 }

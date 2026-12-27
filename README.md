@@ -219,7 +219,7 @@ Use the namespace prefix values for your deployment. Each component between the 
 
 ### Permission cache verification
 
-`AccountLifecycleTests` retains strict-mode and token-mode regression coverage using disposable SQLite data. Set `STEP6_TEST_REDIS_ENDPOINT` and, if required, `STEP6_TEST_REDIS_PASSWORD` to exercise Redis in those tests.
+`AccountLifecycleTests` exercises both database and token claim modes using disposable SQLite data. The two Redis cases are skipped unless `STEP6_TEST_REDIS_ENDPOINT` points to a disposable Redis instance. Set `STEP6_TEST_REDIS_PASSWORD` if that instance requires a password.
 
 `PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. Point `PERMISSION_TEST_SQL` at a disposable SQL Server using a connection string with database creation and removal rights and `PERMISSION_TEST_REDIS` at a dedicated disposable Redis instance whose default user can modify ACLs. Set `PERMISSION_TEST_REDIS_CONTAINER` to that Redis container's Docker name for the outage test. That test pauses Redis and takes its test database offline. Run the suite in isolation because it reads server-wide Redis command statistics and temporarily changes the default user's ACL.
 
