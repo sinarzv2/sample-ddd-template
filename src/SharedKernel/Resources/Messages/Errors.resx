@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -119,6 +119,9 @@
   </resheader>
   <data name="AuthenticationFailed" xml:space="preserve">
     <value>احراز هویت ناموفق</value>
+  </data>
+  <data name="AuthorizationFailed" xml:space="preserve">
+    <value>شما مجوز دسترسی ندارید.</value>
   </data>
   <data name="AuthorizationFaild" xml:space="preserve">
     <value>شما مجوز دسترسی ندارید.</value>

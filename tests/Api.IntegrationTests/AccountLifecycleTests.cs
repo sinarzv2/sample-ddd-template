@@ -51,7 +51,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     private readonly ConcurrentSaves _concurrentSaves = new();
     private readonly TestingApiFactory _factory = new("Testing", new Dictionary<string, string?>
     {
-        ["SiteSettings:IdentitySettings:PasswordRequireNonAlphanumic"] = "true"
+        ["SiteSettings:IdentitySettings:PasswordRequireNonAlphanumeric"] = "true"
     });
     private readonly PasswordChangeRecorder _recorder = new();
     private WebApplicationFactory<Program> _host = null!;
@@ -168,7 +168,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             {
                 using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 var error = Assert.Single(result.RootElement.GetProperty("errors").EnumerateArray()).GetString();
-                Assert.Equal(Errors.AuthorizationFaild.CleanString(), error);
+                Assert.Equal(Errors.AuthorizationFailed.CleanString(), error);
             }
         }
     }

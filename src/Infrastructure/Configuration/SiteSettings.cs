@@ -22,7 +22,11 @@ public class IdentitySettings
 {
     public bool PasswordRequireDigit { get; set; }
     public int PasswordRequiredLength { get; set; }
+
+    // Null means the corrected key was omitted, so Identity can use the legacy value.
+    public bool? PasswordRequireNonAlphanumeric { get; set; }
     public bool PasswordRequireNonAlphanumic { get; set; }
+
     public bool PasswordRequireUppercase { get; set; }
     public bool PasswordRequireLowercase { get; set; }
     public bool RequireUniqueEmail { get; set; }

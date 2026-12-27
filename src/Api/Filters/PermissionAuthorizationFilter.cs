@@ -40,7 +40,7 @@ internal sealed class PermissionAuthorizationFilter : IAsyncAuthorizationFilter
                 continue;
 
             var result = new FluentResult();
-            result.AddError(Errors.AuthorizationFaild);
+            result.AddError(Errors.AuthorizationFailed);
             context.Result = new JsonResult(result) { StatusCode = StatusCodes.Status403Forbidden };
             return;
         }

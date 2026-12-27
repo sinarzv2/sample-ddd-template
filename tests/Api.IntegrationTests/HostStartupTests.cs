@@ -14,6 +14,7 @@ using Infrastructure.Persistence;
 using Application.Messaging;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,6 +46,29 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
             .Get(JwtBearerDefaults.AuthenticationScheme);
         Assert.Equal("integration-tests", jwtOptions.TokenValidationParameters.ValidIssuer);
         Assert.Equal(128, jwtOptions.TokenValidationParameters.TokenDecryptionKey.KeySize);
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("true", null, true)]
+    [InlineData("true", "", true)]
+    [InlineData(null, "true", true)]
+    [InlineData("true", "false", false)]
+    [InlineData("false", "true", true)]
+    public void Password_policy_binds_both_spellings_and_prefers_the_corrected_key(
+        string? legacyValue, string? correctedValue, bool expected)
+    {
+        const string prefix = "SiteSettings:IdentitySettings:";
+        var overrides = new Dictionary<string, string?>();
+        if (legacyValue is not null)
+            overrides[prefix + nameof(IdentitySettings.PasswordRequireNonAlphanumic)] = legacyValue;
+        if (correctedValue is not null)
+            overrides[prefix + nameof(IdentitySettings.PasswordRequireNonAlphanumeric)] = correctedValue;
+
+        using var production = new TestingApiFactory("Production", overrides);
+        var options = production.Services.GetRequiredService<IOptions<IdentityOptions>>().Value;
+
+        Assert.Equal(expected, options.Password.RequireNonAlphanumeric);
     }
 
     [Fact]

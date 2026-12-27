@@ -6,13 +6,20 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Api.Common.Middlewares;
 
-public static class CustomExceptionHandlerMiddlewareExtention
+public static class CustomExceptionHandlerMiddlewareExtensions
 {
     public static void UseCustomExceptionHandler(this IApplicationBuilder app)
     {
         app.UseMiddleware<CustomExceptionHandlerMiddleware>();
     }
 }
+
+public static class CustomExceptionHandlerMiddlewareExtention
+{
+    public static void UseCustomExceptionHandler(IApplicationBuilder app) =>
+        CustomExceptionHandlerMiddlewareExtensions.UseCustomExceptionHandler(app);
+}
+
 public class CustomExceptionHandlerMiddleware
 {
     private readonly RequestDelegate _next;
@@ -40,7 +47,7 @@ public class CustomExceptionHandlerMiddleware
                 throw;
 
             context.Response.Clear();
-            if (exception is not MultiplyMessageException)
+            if (exception is not MultipleMessageException)
                 _logger.LogError(exception, "An exception occurred while processing the request.");
 
             if (exception is SecurityTokenExpiredException or UnauthorizedAccessException)
@@ -50,7 +57,7 @@ public class CustomExceptionHandlerMiddleware
             }
 
             var result = new FluentResult();
-            if (exception is MultiplyMessageException validationException)
+            if (exception is MultipleMessageException validationException)
             {
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;
                 result.AddErrors(validationException.Messages);

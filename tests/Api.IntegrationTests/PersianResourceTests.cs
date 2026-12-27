@@ -15,6 +15,13 @@ public sealed class PersianResourceTests
             nameof(DataDictionary.Username), "نام کاربری");
         AssertResource(Errors.ResourceManager, "Common.Resources.Messages.Errors",
             nameof(Errors.InvalidToken), "توکن معتبر نمی باشد.");
+        const string authorizationFailed = "شما مجوز دسترسی ندارید.";
+        AssertResource(Errors.ResourceManager, "Common.Resources.Messages.Errors",
+            nameof(Errors.AuthorizationFailed), authorizationFailed);
+        AssertResource(Errors.ResourceManager, "Common.Resources.Messages.Errors",
+            nameof(Errors.AuthorizationFaild), authorizationFailed);
+        Assert.Equal(authorizationFailed, Errors.AuthorizationFailed);
+        Assert.Equal(authorizationFailed, Errors.AuthorizationFaild);
         AssertResource(Successes.ResourceManager, "Common.Resources.Messages.Successes",
             nameof(Successes.EmailAddressVerified), "نشانی پست الکترونیکی با موفقیت تایید گردید.");
         AssertResource(Validations.ResourceManager, "Common.Resources.Messages.Validations",

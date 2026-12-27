@@ -154,7 +154,32 @@ dotnet run --project src/Api
 
 Stop the host API with Ctrl+C, then run `docker compose --profile logging down`. This stops either variant and leaves the bind-mounted files in place. Keep the same data root on startup. Redis uses AOF. SQL Server retains the initialized `sa` password in its database, so changing `.env` alone can break authentication. If you reset the `elastic` password through Elasticsearch, update both `.env` and the API's sink credentials. Back up the data before applying migrations or changing image versions. Container removal leaves migrations in place, and older images may be unable to open data written by newer versions.
 
+## Build and test
+
+With the .NET 7 SDK installed, run these commands from the repository root.
+
+```sh
+dotnet build sample-ddd-template.sln -c Release
+dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
+dotnet test sample-ddd-template.sln -c Release --no-build
+```
+
+The test projects are `tests/Domain.Tests/Domain.Tests.csproj`,
+`tests/Application.Tests/Application.Tests.csproj` and
+`tests/Api.IntegrationTests/Api.IntegrationTests.csproj`. Linux CI runs these commands
+on a case-sensitive filesystem. Tests that require SQL Server or Redis are opt-in
+and require disposable instances.
+
 ## Deployment configuration
+
+To require a non-alphanumeric character in passwords, set
+`SiteSettings__IdentitySettings__PasswordRequireNonAlphanumeric=true`, or set
+`SiteSettings:IdentitySettings:PasswordRequireNonAlphanumeric` in JSON
+configuration. The legacy spelling `PasswordRequireNonAlphanumic` still binds
+in both configuration formats. If both keys are present, the corrected key
+wins even when it is `false`. The template leaves the corrected key at
+`null` to allow a legacy override. If both keys are unset, the default is
+`false`. Use a Boolean when setting either key.
 
 Populate the following environment variables from the deployment secret store or inject the equivalent ASP.NET Core configuration keys. Use the same JWT settings across all replicas and restart all replicas when rotating them.
 

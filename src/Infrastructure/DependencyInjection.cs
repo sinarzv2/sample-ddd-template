@@ -33,7 +33,8 @@ public static class DependencyInjection
             {
                 options.Password.RequireDigit = settings.PasswordRequireDigit;
                 options.Password.RequiredLength = settings.PasswordRequiredLength;
-                options.Password.RequireNonAlphanumeric = settings.PasswordRequireNonAlphanumic;
+                options.Password.RequireNonAlphanumeric =
+                    settings.PasswordRequireNonAlphanumeric ?? settings.PasswordRequireNonAlphanumic;
                 options.Password.RequireUppercase = settings.PasswordRequireUppercase;
                 options.Password.RequireLowercase = settings.PasswordRequireLowercase;
                 options.User.RequireUniqueEmail = settings.RequireUniqueEmail;

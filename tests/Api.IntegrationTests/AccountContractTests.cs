@@ -5,6 +5,7 @@ using Application.Accounts.Revoke;
 using Application.Accounts.ChangePassword;
 using Application.Accounts.Dtos;
 using Application.Abstractions;
+using Application.Common.Exceptions;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -112,6 +113,30 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         Assert.False(json.RootElement.GetProperty("isSuccess").GetBoolean());
         Assert.Empty(json.RootElement.GetProperty("successes").EnumerateArray());
         Assert.Equal(2, json.RootElement.GetProperty("errors").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Login_returns_the_same_v1_payload_for_both_validation_exception_types(bool legacy)
+    {
+        var messages = new List<string> { "تکمیل نام کاربری الزامی است!" };
+        var exception = legacy ? new MultiplyMessageException(messages) : new MultipleMessageException(messages);
+        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        mediator.Setup(m => m.Send(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(exception);
+        using var host = WithMediator(mediator.Object);
+        using var client = CreateClient(host);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = UserName,
+            ["password"] = Password
+        });
+
+        using var response = await client.PostAsync($"{AccountRoute}/Login", form);
+
+        await AssertError(response, HttpStatusCode.BadRequest, messages[0]);
+        mediator.VerifyAll();
     }
 
     [Theory]
@@ -250,7 +275,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         }
         else
         {
-            await AssertError(response, HttpStatusCode.Forbidden, Errors.AuthorizationFaild.CleanString());
+            await AssertError(response, HttpStatusCode.Forbidden, "شما مجوز دسترسی ندارید.");
             lookup.VerifyAll();
             mediator.VerifyNoOtherCalls();
         }

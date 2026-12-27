@@ -1,10 +1,10 @@
 ﻿namespace Application.Common.Exceptions;
 
-public class MultiplyMessageException : Exception
+// The validation pipeline raises this subtype for callers that depend on the original exception type.
+public class MultiplyMessageException : MultipleMessageException
 {
-    public List<string> Messages { get; set; }
     public MultiplyMessageException(List<string> messages)
+        : base(messages)
     {
-        Messages = messages;
     }
 }
