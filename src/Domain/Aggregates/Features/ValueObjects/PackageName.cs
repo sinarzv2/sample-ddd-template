@@ -10,7 +10,7 @@ public class PackageName : ValueObject
 {
     public const int MaxLength = 100;
 
-    public static PackageName Default = new(string.Empty);
+    public static readonly PackageName Default = new(string.Empty);
 
     public static FluentResult<PackageName> Create(string? value)
     {

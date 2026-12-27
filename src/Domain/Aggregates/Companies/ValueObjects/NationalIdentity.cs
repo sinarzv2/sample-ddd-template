@@ -12,7 +12,7 @@ public class NationalIdentity : ValueObject
 
     public const string RegularExpression = "^[0-9]{10}$";
 
-    public static NationalIdentity Default = new(string.Empty);
+    public static readonly NationalIdentity Default = new(string.Empty);
 
     public static FluentResult<NationalIdentity> Create(string? value)
     {

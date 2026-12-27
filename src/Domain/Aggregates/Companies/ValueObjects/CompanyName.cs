@@ -10,7 +10,7 @@ public class CompanyName : ValueObject
 {
     public const int MaxLength = 10;
 
-    public static CompanyName Default = new(string.Empty);
+    public static readonly CompanyName Default = new(string.Empty);
 
     public static FluentResult<CompanyName> Create(string? value)
     {

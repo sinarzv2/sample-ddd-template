@@ -14,7 +14,7 @@ public class EmailAddress : ValueObject
 
     public const int VerificationKeyFixLength = 32;
 
-    public static EmailAddress Default = new(string.Empty);
+    public static readonly EmailAddress Default = new(string.Empty);
 
     public static FluentResult<EmailAddress> Create(string? value)
     {

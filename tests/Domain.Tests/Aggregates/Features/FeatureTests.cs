@@ -15,7 +15,7 @@ public class FeatureTests
         Assert.True(childName.IsSuccess);
         Assert.True(packageName.IsSuccess);
 
-        var parent = new Feature(parentName.Data, packageName.Data, null!);
+        var parent = new Feature(parentName.Data, packageName.Data, null);
         var child = new Feature(childName.Data, packageName.Data, parent);
 
         Assert.Null(parent.Parent);
@@ -31,7 +31,7 @@ public class FeatureTests
         var package = PackageName.Create("Administration");
         Assert.True(package.IsSuccess);
 
-        Assert.Throws<ArgumentNullException>("name", () => new Feature(null!, package.Data, null!));
+        Assert.Throws<ArgumentNullException>("name", () => new Feature(null!, package.Data, null));
     }
 
     [Fact]
@@ -40,6 +40,6 @@ public class FeatureTests
         var feature = FeatureName.Create("Accounts");
         Assert.True(feature.IsSuccess);
 
-        Assert.Throws<ArgumentNullException>("packageName", () => new Feature(feature.Data, null!, null!));
+        Assert.Throws<ArgumentNullException>("packageName", () => new Feature(feature.Data, null!, null));
     }
 }

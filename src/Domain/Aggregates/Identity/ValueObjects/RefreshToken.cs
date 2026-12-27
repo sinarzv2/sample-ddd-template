@@ -26,8 +26,13 @@ public sealed class RefreshToken : ValueObject
         return (new RefreshToken(digest, utcNow.AddDays(ExpirationRefreshTimeDays)), token);
     }
 
-    public static RefreshToken Rehydrate(string digest, DateTime expiresAtUtc) =>
-        new(digest, DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc));
+    public static RefreshToken Rehydrate(string digest, DateTime expiresAtUtc)
+    {
+        if (digest is null || digest.Length != DigestLength || !digest.All(Uri.IsHexDigit))
+            throw new ArgumentException("The refresh session digest is invalid.", nameof(digest));
+
+        return new RefreshToken(digest, DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc));
+    }
 
     public bool IsValid(string? token, DateTime utcNow)
     {

@@ -11,7 +11,7 @@ public class Count : ValueObject
 
     public const int Maximum = 10;
 
-    public static Count Default = new(0);
+    public static readonly Count Default = new(0);
 
     public static FluentResult<Count> Create(int value)
     {

@@ -11,7 +11,7 @@ public class FirstName : ValueObject
 
     public const int MaxLength = 50;
 
-    public static FirstName Default = new(string.Empty);
+    public static readonly FirstName Default = new(string.Empty);
 
     public static FluentResult<FirstName> Create(string? value)
     {
@@ -45,6 +45,14 @@ public class FirstName : ValueObject
         return result;
     }
 
+
+    internal static FirstName Rehydrate(string? firstName)
+    {
+        if (string.IsNullOrWhiteSpace(firstName) || firstName.Length > MaxLength)
+            throw new ArgumentException("The first name is invalid.", nameof(firstName));
+
+        return new FirstName(firstName);
+    }
 
     private FirstName()
     {

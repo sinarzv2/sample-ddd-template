@@ -12,7 +12,7 @@ public class FeatureName : ValueObject
     public const int MaxLength = 100;
 
 
-    public static FeatureName Default = new(string.Empty);
+    public static readonly FeatureName Default = new(string.Empty);
 
     public static FluentResult<FeatureName> Create(string? value)
     {

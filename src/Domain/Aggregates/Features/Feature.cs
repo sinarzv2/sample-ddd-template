@@ -10,7 +10,7 @@ public class Feature : AggregateRoot
     {
     }
 
-    public Feature(FeatureName name, PackageName packageName, Feature parent)
+    public Feature(FeatureName name, PackageName packageName, Feature? parent)
     {
 
         Name = name ?? throw new ArgumentNullException(paramName: nameof(name));
@@ -18,7 +18,7 @@ public class Feature : AggregateRoot
         PackageName = packageName ?? throw new ArgumentNullException(paramName: nameof(packageName));
     }
 
-    public Feature Parent { get; }
+    public Feature? Parent { get; }
 
     public FeatureName Name { get; } = FeatureName.Default;
 

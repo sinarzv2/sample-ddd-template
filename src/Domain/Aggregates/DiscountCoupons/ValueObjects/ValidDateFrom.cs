@@ -7,7 +7,7 @@ namespace Domain.Aggregates.DiscountCoupons.ValueObjects;
 
 public class ValidDateFrom : Date
 {
-    public static ValidDateFrom Default = new(DateTime.MinValue);
+    public static readonly ValidDateFrom Default = new(DateTime.MinValue);
     public static FluentResult<ValidDateFrom> Create(DateTime? value, DateTime? businessDate = null)
     {
         var result = new FluentResult<ValidDateFrom>();

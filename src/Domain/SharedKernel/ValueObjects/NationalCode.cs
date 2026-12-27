@@ -14,7 +14,7 @@ public class NationalCode : ValueObject
     public const string RegularExpression = "^[0-9]{10}$";
 
 
-    public static NationalCode Default = new(string.Empty);
+    public static readonly NationalCode Default = new(string.Empty);
 
     public static FluentResult<NationalCode> Create(string? value)
     {

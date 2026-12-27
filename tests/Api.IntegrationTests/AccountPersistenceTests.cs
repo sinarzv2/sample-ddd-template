@@ -52,7 +52,8 @@ public sealed class AccountPersistenceTests
         {
             var userId = Guid.NewGuid();
             var roleId = Guid.NewGuid();
-            var birthDate = new DateTime(1995, 1, 2);
+            var birthDate = new DateTime(1919, 1, 2);
+            const string firstName = "  Legacy  Name  ";
             await using (var setup = factory.Services.CreateAsyncScope())
             {
                 var services = setup.ServiceProvider;
@@ -68,7 +69,7 @@ public sealed class AccountPersistenceTests
                          LockoutEnabled, AccessFailedCount, RefreshToken, RefreshTokenExpiryTime)
                     VALUES
                         ({userId}, {UserName}, {UserName.ToUpperInvariant()}, {"old@example.test"},
-                         {"OLD@EXAMPLE.TEST"}, {"09120000000"}, {"Legacy"}, {"Account"}, {1}, {birthDate},
+                         {"OLD@EXAMPLE.TEST"}, {"09120000000"}, {firstName}, {"Account"}, {1}, {birthDate},
                          1, {passwordHash}, {Guid.NewGuid().ToString()}, {Guid.NewGuid().ToString()},
                          1, 0, 0, 1, 0, {legacySession}, {DateTime.UtcNow.AddDays(1)});
                     INSERT INTO Roles (Id, Name, NormalizedName)
@@ -86,7 +87,7 @@ public sealed class AccountPersistenceTests
                 Assert.Equal(UserName, account.UserName);
                 Assert.Equal("old@example.test", account.Email);
                 Assert.Equal("09120000000", account.PhoneNumber);
-                Assert.Equal("Legacy", account.FullName.FirstName.Value);
+                Assert.Equal(firstName, account.FullName.FirstName.Value);
                 Assert.Equal("Account", account.FullName.LastName.Value);
                 Assert.Equal(1, account.FullName.Gender!.Value);
                 Assert.Equal(birthDate, account.BirthDate.Value);

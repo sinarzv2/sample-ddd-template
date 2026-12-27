@@ -13,7 +13,7 @@ public class SerialNumber : ValueObject
 
     public const string RegularExpression = "^[0-9]{20}$";
 
-    public static SerialNumber Default = new(string.Empty);
+    public static readonly SerialNumber Default = new(string.Empty);
 
     public static FluentResult<SerialNumber> Create(string? value)
     {

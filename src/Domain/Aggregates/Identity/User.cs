@@ -52,14 +52,27 @@ public sealed class User : IAggregateRoot
         }
 
 
+        // A new account receives its persistent identity when it is saved.
         result.SetData(new User(Guid.Empty, usernameResult.Data.Value, emailAddressResult.Data.Value,
             phoneNumberResult.Data.Value, fullNameResult.Data, birthdateResult.Data, true, null));
         return result;
     }
 
-    public static User Rehydrate(Guid id, string userName, string? email, string? phoneNumber,
-        FullName fullName, BirthDate birthDate, bool isActive, RefreshToken? refreshToken) =>
-        new(id, userName, email, phoneNumber, fullName, birthDate, isActive, refreshToken);
+    public static User Rehydrate(Guid id, string? userName, string? email, string? phoneNumber,
+        FullName fullName, BirthDate birthDate, bool isActive, RefreshToken? refreshToken)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException("A persistent user ID is required.", nameof(id));
+        if (string.IsNullOrWhiteSpace(userName) || userName.Length > Username.MaxLength)
+            throw new ArgumentException("The username is invalid.", nameof(userName));
+        if (fullName?.Gender is null || string.IsNullOrWhiteSpace(fullName.FirstName.Value) ||
+            string.IsNullOrWhiteSpace(fullName.LastName.Value))
+            throw new ArgumentException("The full name is invalid.", nameof(fullName));
+        if (birthDate?.Value is null)
+            throw new ArgumentException("A birth date is required.", nameof(birthDate));
+
+        return new User(id, userName, email, phoneNumber, fullName, birthDate, isActive, refreshToken);
+    }
 
     private User(Guid id, string userName, string? email, string? phoneNumber, FullName fullName,
         BirthDate birthDate, bool isActive, RefreshToken? refreshToken)

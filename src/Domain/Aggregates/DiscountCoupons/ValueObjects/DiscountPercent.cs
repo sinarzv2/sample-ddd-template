@@ -11,7 +11,7 @@ public class DiscountPercent : ValueObject
 
     public const int Maximum = 100;
 
-    public static DiscountPercent Default = new(0);
+    public static readonly DiscountPercent Default = new(0);
 
     public static FluentResult<DiscountPercent> Create(int? value)
     {

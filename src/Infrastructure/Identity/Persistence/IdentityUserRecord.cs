@@ -37,10 +37,19 @@ public sealed class IdentityUserRecord : IdentityUser<Guid>, IAuditedIdentityRec
         return record;
     }
 
-    public User ToDomain() =>
-        User.Rehydrate(Id, UserName!, Email, PhoneNumber,
-            FullName.Create(GenderId, FirstName, LastName).Data,
-            BirthDateValue.Create(BirthDate).Data, IsActive, ReadRefreshSession());
+    public User ToDomain()
+    {
+        try
+        {
+            return User.Rehydrate(Id, UserName, Email, PhoneNumber,
+                FullName.Rehydrate(GenderId, FirstName, LastName),
+                BirthDateValue.Rehydrate(BirthDate), IsActive, ReadRefreshSession());
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidOperationException("The stored identity user record is invalid.", exception);
+        }
+    }
 
     internal void SetRefreshSession(RefreshToken? session)
     {
@@ -48,8 +57,13 @@ public sealed class IdentityUserRecord : IdentityUser<Guid>, IAuditedIdentityRec
         RefreshTokenExpiresAtUtc = session?.ExpiresAtUtc;
     }
 
-    private RefreshToken? ReadRefreshSession() =>
-        RefreshTokenDigest is { } digest && RefreshTokenExpiresAtUtc is { } expiresAtUtc
-            ? RefreshToken.Rehydrate(digest, expiresAtUtc)
-            : null;
+    private RefreshToken? ReadRefreshSession()
+    {
+        if (RefreshTokenDigest is null && RefreshTokenExpiresAtUtc is null)
+            return null;
+        if (RefreshTokenDigest is null || RefreshTokenExpiresAtUtc is null)
+            throw new ArgumentException("The refresh session is incomplete.");
+
+        return RefreshToken.Rehydrate(RefreshTokenDigest, RefreshTokenExpiresAtUtc.Value);
+    }
 }

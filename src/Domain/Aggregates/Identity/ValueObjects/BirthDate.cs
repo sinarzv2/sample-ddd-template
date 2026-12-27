@@ -7,10 +7,10 @@ namespace Domain.Aggregates.Identity.ValueObjects;
 
 public class BirthDate : Date
 {
-    public static DateTime MinValue = new(1920, 1, 1);
-    public static DateTime MaxValue = new(2020, 1, 1);
+    public static readonly DateTime MinValue = new(1920, 1, 1);
+    public static readonly DateTime MaxValue = new(2020, 1, 1);
 
-    public static BirthDate Default = new(MinValue);
+    public static readonly BirthDate Default = new(MinValue);
     public static FluentResult<BirthDate> Create(DateTime? value)
     {
         var result = new FluentResult<BirthDate>();
@@ -38,6 +38,14 @@ public class BirthDate : Date
         result.SetData(returnValue);
 
         return result;
+    }
+
+    public static BirthDate Rehydrate(DateTime value)
+    {
+        if (value.Date == DateTime.MinValue)
+            throw new ArgumentException("A birth date is required.", nameof(value));
+
+        return new BirthDate(value);
     }
 
     private BirthDate()

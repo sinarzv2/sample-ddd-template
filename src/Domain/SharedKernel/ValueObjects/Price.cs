@@ -11,7 +11,7 @@ public class Price : ValueObject
 
     public const int Maximum = 10_000_000;
 
-    public static Price Default = new(0);
+    public static readonly Price Default = new(0);
 
     public static FluentResult<Price> Create(int value)
     {

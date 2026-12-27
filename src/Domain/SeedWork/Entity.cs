@@ -1,41 +1,26 @@
-﻿namespace Domain.SeedWork;
+﻿using System.Runtime.CompilerServices;
+
+namespace Domain.SeedWork;
 
 public abstract class Entity : IEntity
 {
-
     protected Entity()
     {
         Id = Guid.NewGuid();
     }
 
-
     public Guid Id { get; init; }
 
+    public bool IsTransient() => Id == Guid.Empty;
 
-    int? _requestedHashCode;
+    public override bool Equals(object? obj) =>
+        ReferenceEquals(this, obj) ||
+        (obj is Entity other && GetType() == other.GetType() && !IsTransient() && Id == other.Id);
 
-    public bool IsTransient()
-    {
-        return Id == default;
-    }
+    public override int GetHashCode() =>
+        IsTransient() ? RuntimeHelpers.GetHashCode(this) : HashCode.Combine(GetType(), Id);
 
-    public override int GetHashCode()
-    {
-        if (IsTransient() == false)
-        {
-            if (_requestedHashCode.HasValue == false)
-            {
-                _requestedHashCode = Id.GetHashCode() ^ 31;
-            }
+    public static bool operator ==(Entity? left, Entity? right) => object.Equals(left, right);
 
-            // XOR for random distribution. See:
-            // https://docs.microsoft.com/archive/blogs/ericlippert/guidelines-and-rules-for-gethashcode
-            return _requestedHashCode.Value;
-        }
-        else
-        {
-            return base.GetHashCode();
-        }
-    }
-
+    public static bool operator !=(Entity? left, Entity? right) => !(left == right);
 }

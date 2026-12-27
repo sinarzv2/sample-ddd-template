@@ -6,7 +6,7 @@ namespace Domain.SharedKernel.ValueObjects;
 
 public class FullName : ValueObject
 {
-    public static FullName Default = new(Gender.Male, FirstName.Default, LastName.Default);
+    public static readonly FullName Default = new(Gender.Male, FirstName.Default, LastName.Default);
     public static FluentResult<FullName> Create(int? gender, string? firstName, string? lastName)
     {
         var result = new FluentResult<FullName>();
@@ -36,6 +36,15 @@ public class FullName : ValueObject
         return result;
     }
 
+
+    public static FullName Rehydrate(int gender, string? firstName, string? lastName)
+    {
+        var genderResult = Gender.GetByValue(gender);
+        if (!genderResult.IsSuccess)
+            throw new ArgumentException("The gender code is invalid.", nameof(gender));
+
+        return new FullName(genderResult.Data, FirstName.Rehydrate(firstName), LastName.Rehydrate(lastName));
+    }
 
     private FullName()
     {

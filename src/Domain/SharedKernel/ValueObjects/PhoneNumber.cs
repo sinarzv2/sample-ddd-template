@@ -15,7 +15,7 @@ public class PhoneNumber : ValueObject
 
     public const string RegularExpression = @"09\d{9}";
 
-    public static PhoneNumber Default = new(string.Empty);
+    public static readonly PhoneNumber Default = new(string.Empty);
 
     public static FluentResult<PhoneNumber> Create(string? value)
     {
