@@ -1,35 +1,32 @@
 ﻿using Common.Models;
 using Common.Resources.Messages;
-using Common.Utilities;
-using Domain.Aggregates.Identity;
 using Domain.SeedWork;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Identity;
+using Application.Abstractions;
 
 namespace Application.AccountApplication.Commands;
 
 public class ChangePasswordCommandHandler : ICommandHandler<ChangePasswordCommand>
 {
-    private readonly UserManager<User> _userManager;
-    private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly IAccountPasswords _accounts;
+    private readonly ICurrentUser _currentUser;
 
-    public ChangePasswordCommandHandler(UserManager<User> userManager, IHttpContextAccessor httpContextAccessor)
+    public ChangePasswordCommandHandler(IAccountPasswords accounts, ICurrentUser currentUser)
     {
-        _userManager = userManager;
-        _httpContextAccessor = httpContextAccessor;
+        _accounts = accounts;
+        _currentUser = currentUser;
     }
 
     public async Task<FluentResult> Handle(ChangePasswordCommand request, CancellationToken cancellationToken)
     {
         var result = new FluentResult();
-        var userId = _httpContextAccessor.HttpContext?.User.Identity?.GetUserId();
+        var userId = _currentUser.UserId;
         if (userId == null)
         {
             result.AddError(Errors.UserNotFound);
             return result;
         }
 
-        var user = await _userManager.FindByIdAsync(userId);
+        var user = await _accounts.FindByIdAsync(userId.Value);
         if (user == null)
         {
             result.AddError(Errors.UserNotFound);
@@ -39,25 +36,14 @@ public class ChangePasswordCommandHandler : ICommandHandler<ChangePasswordComman
         // Identity saves the password change and refresh revocation in the same concurrency-checked write.
         user.RevokeToken();
         var domainEvent = user.RaisePasswordChangedEvent();
-        IdentityResult change;
         try
         {
-            change = await _userManager.ChangePasswordAsync(user, request.CurrentPassword!, request.NewPassword!);
+            return await _accounts.ChangePasswordAsync(user, request.CurrentPassword!, request.NewPassword!);
         }
         finally
         {
             // A rejected password change may never reach the store.
             user.RemoveDomainEvent(domainEvent);
         }
-        if (!change.Succeeded)
-        {
-            var passwordMismatch = _userManager.ErrorDescriber.PasswordMismatch().Code;
-            result.AddErrors(change.Errors.Select(error => error.Code == passwordMismatch
-                ? Errors.InvalidCurrentPassword
-                : error.Description));
-            return result;
-        }
-
-        return result;
     }
 }

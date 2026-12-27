@@ -2,6 +2,7 @@
 using Common.Models;
 using Common.Resources.Messages;
 using Common.Utilities;
+using Infrastructure.Permissions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Options;

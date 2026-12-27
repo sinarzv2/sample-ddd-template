@@ -7,7 +7,7 @@ using Domain.SharedKernel.ValueObjects;
 using FluentValidation;
 using System.Text.RegularExpressions;
 using Application.AccountApplication.Commands;
-using Application.AccountApplication.Services;
+using Application.Abstractions;
 using Common.Resources.Messages;
 
 
@@ -15,7 +15,7 @@ namespace Application.AccountApplication.Validators;
 
 public class RegisterUserValidator : AbstractValidator<RegisterUserCommand>
 {
-    public RegisterUserValidator(IUserService userService)
+    public RegisterUserValidator(IAccountRegistration accounts)
     {
 
         RuleFor(u => u.UserName)
@@ -28,7 +28,7 @@ public class RegisterUserValidator : AbstractValidator<RegisterUserCommand>
             .WithMessage(ConstantValidation.MaxLength)
             .Matches(new Regex(Username.RegularExpression))
             .WithMessage(ConstantValidation.RegularExpression)
-            .MustAsync(async (username, _) => !(await userService.ExistUserByUsername(username)))
+            .MustAsync(async (username, _) => !await accounts.IsUsernameTakenAsync(username))
             .WithMessage(Errors.DublicateUsername)
             .WithName(DataDictionary.Username);
 

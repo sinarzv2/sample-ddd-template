@@ -1,62 +1,25 @@
-﻿using Api.Common.Swagger;
-using Application.AccountApplication.EventHandlers;
-using Application.AccountApplication.Queries;
-using Api.Common.Startup;
-using Api.Filters;
-using Application.Common;
-using Common.DependencyLifeTime;
+﻿using Api.Common.Authentication;
+using Api.Common.Swagger;
+using Application.Abstractions;
 using Common.Models;
 using Common.Resources.Messages;
-using Domain.Aggregates.Identity;
-using Infrastructure.Persistance;
-using Infrastructure.Permissions;
-using Infrastructure.Repository;
-using Mapster;
-using MapsterMapper;
-using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
-using StackExchange.Redis;
 using Swashbuckle.AspNetCore.SwaggerGen;
 using System.Reflection;
 using System.Text;
-using Application.Common.JwtServices;
 using Asp.Versioning;
-using Role = Domain.Aggregates.Identity.Role;
 
 namespace Api.Extentions;
 
 public static class ServiceCollectionExtensions
 {
-    public static void AddDbContext(this IServiceCollection services, IConfiguration configuration)
+    public static void AddApiCurrentUser(this IServiceCollection services)
     {
-        var connectionString = configuration.GetConnectionString("SqlServer");
-        services.AddDbContext<ApplicationDbContext>((provider, options) =>
-        {
-            options.UseSqlServer(connectionString);
-            if (provider.GetService<PermissionChangeInterceptor>() is { } changes)
-                options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
-            //options.LogTo(Console.WriteLine);
-        });
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUser, HttpCurrentUser>();
     }
-    public static void AddCustomIdentity(this IServiceCollection service, IdentitySettings settings)
-    {
-        service.AddIdentity<User, Role>(identityOptions =>
-            {
-                identityOptions.Password.RequireDigit = settings.PasswordRequireDigit;
-                identityOptions.Password.RequiredLength = settings.PasswordRequiredLength;
-                identityOptions.Password.RequireNonAlphanumeric = settings.PasswordRequireNonAlphanumic;
-                identityOptions.Password.RequireUppercase = settings.PasswordRequireUppercase;
-                identityOptions.Password.RequireLowercase = settings.PasswordRequireLowercase;
-                identityOptions.User.RequireUniqueEmail = settings.RequireUniqueEmail;
-            })
-            .AddEntityFrameworkStores<ApplicationDbContext>()
-            .AddDefaultTokenProviders();
-    }
-
 
     public static void AddJwtAuthentication(this IServiceCollection service, JwtSettings jwtSettings)
     {
@@ -162,87 +125,4 @@ public static class ServiceCollectionExtensions
             });
         });
     }
-
-    public static void AddMapster(this IServiceCollection services)
-    {
-        var config = new TypeAdapterConfig();
-
-        services.AddSingleton(config);
-        services.AddScoped<IMapper, ServiceMapper>();
-
-    }
-    public static void AddScrutor(this IServiceCollection services)
-    {
-        services.Scan(scan => scan
-            .FromAssemblyOf<JwtService>()
-            .AddClasses(classes => classes.AssignableTo<ITransientService>())
-            .AsImplementedInterfaces()
-            .WithTransientLifetime()
-
-            .AddClasses(classes => classes.AssignableTo<IScopedService>())
-            .AsImplementedInterfaces()
-            .WithScopedLifetime()
-
-            .FromAssemblyOf<UserRepository>()
-            .AddClasses(classes => classes.AssignableTo<ITransientService>())
-            .AsImplementedInterfaces()
-            .WithTransientLifetime()
-
-            .AddClasses(classes => classes.AssignableTo<IScopedService>())
-            .AsImplementedInterfaces()
-            .WithScopedLifetime());
-    }
-
-    public static void AddDistributedCache(this IServiceCollection services, RedisSettings redisSettings)
-    {
-        if (redisSettings.IsEnabled)
-        {
-            services.AddStackExchangeRedisCache(options =>
-            {
-                options.InstanceName = redisSettings.InstanceName;
-                options.ConfigurationOptions = CreateRedisOptions(redisSettings);
-            });
-        }
-
-        else
-        {
-            services.AddDistributedMemoryCache();
-        }
-
-    }
-
-    private static ConfigurationOptions CreateRedisOptions(RedisSettings settings)
-    {
-        var options = ConfigurationOptions.Parse(settings.Connection);
-        if (!string.IsNullOrEmpty(settings.Password))
-            options.Password = settings.Password;
-        return options;
-    }
-
-    public static void AddPermissionCaching(this IServiceCollection services, IConfiguration configuration,
-        IHostEnvironment environment, RedisSettings? redisSettings = null)
-    {
-        services.AddScoped<RequestPermissionLookup>();
-        var (cache, redis) = StartupSettings.ReadPermissionCache(configuration, redisSettings);
-        if (!cache.IsEnabled)
-            return;
-
-        var options = CreateRedisOptions(redis!);
-        options.AbortOnConnectFail = false;
-        options.ConnectRetry = 0;
-        services.AddSingleton(provider => new RedisPermissionCache(options, redis!.InstanceName ?? "",
-            environment.ApplicationName, environment.EnvironmentName, TimeSpan.FromSeconds(cache.AbsoluteTtlSeconds),
-            provider.GetRequiredService<ILogger<RedisPermissionCache>>()));
-        services.AddSingleton<IEffectivePermissionCache>(provider => provider.GetRequiredService<RedisPermissionCache>());
-        services.AddSingleton<PermissionChangeInterceptor>();
-        services.AddSingleton<PermissionCommitInterceptor>();
-    }
-
-    public static void AddCustomMediateR(this IServiceCollection services)
-    {
-        services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(UserPasswordChangedEventHandler).Assembly));
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidateCommandBehavior<,>));
-
-    }
-
 }

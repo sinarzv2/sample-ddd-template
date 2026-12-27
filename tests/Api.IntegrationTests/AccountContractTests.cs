@@ -381,12 +381,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         var result = new FluentResult<TokenDto>();
         if (succeeds)
         {
-            result.SetData(new TokenDto(new JwtSecurityToken(expires: DateTime.UtcNow.AddMinutes(5)))
-            {
-                AccessToken = "new-access",
-                RefreshToken = "new-refresh",
-                ExpiresIn = 300
-            });
+            result.SetData(new TokenDto("new-access", 300) { RefreshToken = "new-refresh" });
         }
         else
         {

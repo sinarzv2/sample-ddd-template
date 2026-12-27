@@ -2,7 +2,7 @@ using Common.Constant;
 using Domain.Aggregates.Identity;
 using Microsoft.AspNetCore.Identity;
 
-namespace Application.Common.DataInitializer;
+namespace Infrastructure.Seeding;
 
 public sealed class RoleDataInitializer
 {

@@ -1,10 +1,10 @@
 using Api.Common.Middlewares;
 using Api.Common.Startup;
 using Api.Extentions;
-using Application.AccountApplication.Validators;
+using Application;
 using Autofac.Extensions.DependencyInjection;
 using Common.Models;
-using FluentValidation;
+using Infrastructure;
 
 if (ProvisioningCommands.IsCommand(args))
     return await ProvisioningCommands.RunAsync(args);
@@ -25,9 +25,13 @@ builder.Services.Configure<SiteSettings>(options =>
     options.UseTokenClaim = siteSettings.UseTokenClaim;
 });
 
-builder.Services.AddDbContext(builder.Configuration);
-
-builder.Services.AddCustomIdentity(siteSettings.IdentitySettings);
+builder.Services.AddApplication();
+builder.Services.AddApiCurrentUser();
+builder.Services.AddInfrastructurePersistence(builder.Configuration.GetConnectionString("SqlServer"));
+builder.Services.AddInfrastructureIdentity(siteSettings.IdentitySettings);
+builder.Services.AddInfrastructureDistributedCache(siteSettings.RedisSettings);
+var (permissionCache, permissionRedis) = StartupSettings.ReadPermissionCache(builder.Configuration, siteSettings.RedisSettings);
+builder.Services.AddInfrastructurePermissionCache(permissionCache, permissionRedis, builder.Environment);
 
 builder.Services.AddControllers();
 
@@ -38,17 +42,6 @@ builder.Services.AddJwtAuthentication(siteSettings.JwtSettings);
 builder.Services.AddSwagger(siteSettings);
 
 builder.Services.AddApiVersioning();
-
-builder.Services.AddMapster();
-
-builder.Services.AddScrutor();
-
-builder.Services.AddDistributedCache(siteSettings.RedisSettings);
-builder.Services.AddPermissionCaching(builder.Configuration, builder.Environment, siteSettings.RedisSettings);
-
-builder.Services.AddCustomMediateR();
-
-builder.Services.AddValidatorsFromAssembly(typeof(RegisterUserValidator).Assembly);
 
 var app = builder.Build();
 

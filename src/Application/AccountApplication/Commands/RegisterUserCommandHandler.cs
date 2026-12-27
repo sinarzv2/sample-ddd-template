@@ -1,21 +1,17 @@
-﻿using Common.Constant;
+﻿using Application.Abstractions;
 using Common.Models;
-using Application.UnitOfWork;
 using Domain.Aggregates.Identity;
 using Domain.SeedWork;
-using Microsoft.AspNetCore.Identity;
 
 namespace Application.AccountApplication.Commands;
 
 public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand>
 {
-    private readonly UserManager<User> _userManager;
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly IAccountRegistration _accounts;
 
-    public RegisterUserCommandHandler(UserManager<User> userManager, IUnitOfWork unitOfWork)
+    public RegisterUserCommandHandler(IAccountRegistration accounts)
     {
-        _userManager = userManager;
-        _unitOfWork = unitOfWork;
+        _accounts = accounts;
     }
 
     public async Task<FluentResult> Handle(RegisterUserCommand request, CancellationToken cancellationToken)
@@ -30,15 +26,6 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand>
             return result;
         }
 
-        return await _unitOfWork.ExecuteInTransactionAsync(async () =>
-        {
-            var user = userResult.Data;
-            var identityResult = await _userManager.CreateAsync(user, request.Password!);
-            if (identityResult.Succeeded)
-                identityResult = await _userManager.AddToRoleAsync(user, ConstantRoles.User);
-
-            result.AddErrors(identityResult.Errors.Select(error => error.Description));
-            return result;
-        }, cancellationToken);
+        return await _accounts.RegisterAsync(userResult.Data, request.Password!, cancellationToken);
     }
 }

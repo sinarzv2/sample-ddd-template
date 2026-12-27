@@ -1,27 +1,24 @@
 ﻿using Application.AccountApplication.Dtos;
-using Application.UnitOfWork;
+using Application.Abstractions;
 using Common.Models;
 using Domain.SeedWork;
-using MapsterMapper;
 
 namespace Application.AccountApplication.Queries;
 
 public class GetClaimsByTypeQueryHandler : IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>
 {
-    private readonly IUnitOfWork _unitOfWork;
-    private readonly IMapper _mapper;
+    private readonly IPermissionReader _permissions;
 
-    public GetClaimsByTypeQueryHandler(IUnitOfWork unitOfWork, IMapper mapper)
+    public GetClaimsByTypeQueryHandler(IPermissionReader permissions)
     {
-        _unitOfWork = unitOfWork;
-        _mapper = mapper;
+        _permissions = permissions;
     }
 
     public async Task<FluentResult<List<ClaimDto>>> Handle(GetClaimsByTypeQuery request, CancellationToken cancellationToken)
     {
-        var claims = await _unitOfWork.UserClaimRepository.GetClaimsByType(request.UserId, request.Type, cancellationToken);
+        var claims = await _permissions.ReadAsync(request.UserId, request.Type, cancellationToken);
         var result = new FluentResult<List<ClaimDto>>();
-        result.SetData(_mapper.Map<List<ClaimDto>>(claims));
+        result.SetData(claims);
         return result;
     }
 }

@@ -1,6 +1,6 @@
 using Infrastructure.Persistance;
 using MediatR;
-using Microsoft.AspNetCore.Http;
+using Application.Abstractions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Moq;
@@ -22,7 +22,7 @@ public sealed class DiscountCouponPersistenceTests
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseSqlServer(connection.ConnectionString)
             .Options;
-        await using var db = new ApplicationDbContext(options, new HttpContextAccessor(), Mock.Of<IMediator>());
+        await using var db = new ApplicationDbContext(options, Mock.Of<ICurrentUser>(), Mock.Of<IMediator>());
 
         var today = DateTime.Today;
         var activeId = Guid.NewGuid();

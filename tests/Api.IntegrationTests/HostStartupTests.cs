@@ -1,4 +1,4 @@
-using Api.Extentions;
+using Infrastructure;
 using Application.AccountApplication.Commands;
 using Application.AccountApplication.Dtos;
 using Application.AccountApplication.EventHandlers;
@@ -61,10 +61,10 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     }
 
     [Fact]
-    public void Scrutor_discovers_the_internal_unit_of_work_as_scoped()
+    public void Infrastructure_registers_the_internal_unit_of_work_as_scoped()
     {
         var services = new ServiceCollection();
-        services.AddScrutor();
+        services.AddInfrastructurePersistence(connectionString: null);
 
         var registration = Assert.Single(services.Where(descriptor => descriptor.ServiceType == typeof(IUnitOfWork)));
         var implementation = Assert.IsAssignableFrom<Type>(registration.ImplementationType);

@@ -1,11 +1,10 @@
-using System.Security.Claims;
+using Application.Abstractions;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Core;
 using Infrastructure.Persistance;
 using MediatR;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -48,8 +47,8 @@ public sealed class ApplicationDbContextPersistenceTests
     [PersistenceSqlServerFact]
     public Task MissingIdsAndAuditFieldsAcrossSaveOverloads() => WithDatabase(async options =>
     {
-        var http = new HttpContextAccessor { HttpContext = PrincipalContext("creator") };
-        await using var db = new ApplicationDbContext(options, http, Mock.Of<IPublisher>());
+        var currentUser = new TestCurrentUser { Name = "creator" };
+        await using var db = new ApplicationDbContext(options, currentUser, Mock.Of<IPublisher>());
         var repository = new Repository<Province>(db);
         try
         {
@@ -74,7 +73,7 @@ public sealed class ApplicationDbContextPersistenceTests
             Assert.Equal(createdDate, created.Property<DateTime?>("UpdatedDate").CurrentValue);
             Assert.Equal("creator", created.Property<string>("UpdatedBy").CurrentValue);
 
-            http.HttpContext = PrincipalContext("editor");
+            currentUser.Name = "editor";
             Assert.True(province.Update("Updated province").IsSuccess);
             db.Entry(province).Property("CreatedBy").CurrentValue = "overwritten";
             db.Entry(province).Property("CreatedDate").CurrentValue = createdDate.AddDays(-1);
@@ -90,7 +89,7 @@ public sealed class ApplicationDbContextPersistenceTests
         }
         finally
         {
-            http.HttpContext = null;
+            currentUser.Name = null;
         }
     });
 
@@ -191,7 +190,7 @@ public sealed class ApplicationDbContextPersistenceTests
 
     private static ApplicationDbContext CreateContext(DbContextOptions options, IPublisher? publisher = null,
         ILogger<ApplicationDbContext>? logger = null) =>
-        new(options, new HttpContextAccessor(), publisher ?? Mock.Of<IPublisher>(), logger);
+        new(options, Mock.Of<ICurrentUser>(), publisher ?? Mock.Of<IPublisher>(), logger);
 
     private static User NewUser()
     {
@@ -202,10 +201,11 @@ public sealed class ApplicationDbContextPersistenceTests
         return result.Data;
     }
 
-    private static DefaultHttpContext PrincipalContext(string name) => new()
+    private sealed class TestCurrentUser : ICurrentUser
     {
-        User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, name) }, "test"))
-    };
+        public Guid? UserId => null;
+        public string? Name { get; set; }
+    }
 
     private static async Task WithDatabase(Func<DbContextOptions, Task> test)
     {

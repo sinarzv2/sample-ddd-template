@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Application.AccountApplication.Queries;
+namespace Application.Abstractions;
 
 public interface IEffectivePermissionCache
 {

@@ -1,24 +1,23 @@
 ﻿using Common.Models;
 using Common.Resources.Messages;
-using Domain.Aggregates.Identity;
+using Application.Abstractions;
 using Domain.SeedWork;
-using Microsoft.AspNetCore.Identity;
 
 namespace Application.AccountApplication.Commands;
 
 public class RevokeTokenCommandHandler : ICommandHandler<RevokeTokenCommand>
 {
-    private readonly UserManager<User> _userManager;
+    private readonly IAccountSessions _accounts;
 
-    public RevokeTokenCommandHandler(UserManager<User> userManager)
+    public RevokeTokenCommandHandler(IAccountSessions accounts)
     {
-        _userManager = userManager;
+        _accounts = accounts;
     }
 
     public async Task<FluentResult> Handle(RevokeTokenCommand request, CancellationToken cancellationToken)
     {
         var result = new FluentResult();
-        var user = await _userManager.FindByIdAsync(request.UserId.ToString());
+        var user = await _accounts.FindByIdAsync(request.UserId);
         if (user is null)
         {
             result.AddError(Errors.UserNotFound);
@@ -27,8 +26,6 @@ public class RevokeTokenCommandHandler : ICommandHandler<RevokeTokenCommand>
 
         cancellationToken.ThrowIfCancellationRequested();
         user.RevokeToken();
-        var update = await _userManager.UpdateAsync(user);
-        result.AddErrors(update.Errors.Select(error => error.Description));
-        return result;
+        return await _accounts.SaveRefreshSessionAsync(user);
     }
 }

@@ -1,4 +1,5 @@
-﻿using Application.AccountApplication.Dtos;
+﻿using Application.Abstractions;
+using Application.AccountApplication.Dtos;
 using Common.Constant;
 using Common.Models;
 using Common.Resources.Messages;
@@ -10,9 +11,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 
-namespace Application.Common.JwtServices;
+namespace Infrastructure.Identity;
 
-public class JwtService : IJwtService
+internal sealed class JwtService : ITokenIssuer
 {
     private readonly SignInManager<User> _signInManager;
     private readonly SiteSettings _siteSettings;
@@ -43,13 +44,13 @@ public class JwtService : IJwtService
 
         var tokenHandler = new JwtSecurityTokenHandler();
         var securityToken = tokenHandler.CreateJwtSecurityToken(descriptor);
-        var token = new TokenDto(securityToken);
-        return token;
+        return new TokenDto(tokenHandler.WriteToken(securityToken),
+            (int)(securityToken.ValidTo - DateTime.UtcNow).TotalSeconds);
     }
 
-    public FluentResult<ClaimsPrincipal> GetPrincipalFromExpiredToken(string accessToken)
+    public FluentResult<Guid> GetRefreshSubject(string accessToken)
     {
-        var result = new FluentResult<ClaimsPrincipal>();
+        var result = new FluentResult<Guid>();
         var secretKey = Encoding.UTF8.GetBytes(_siteSettings.JwtSettings.SecretKey);
 
         var encryptionkey = Convert.FromBase64String(_siteSettings.JwtSettings.EncryptKey);
@@ -69,12 +70,14 @@ public class JwtService : IJwtService
             var principal = tokenHandler.ValidateToken(accessToken, tokenValidationParameters, out var securityToken);
             var jwtSecurityToken = securityToken as JwtSecurityToken;
             if (jwtSecurityToken == null || !jwtSecurityToken.Header.Alg.Equals(SecurityAlgorithms.Aes128KW,
-                    StringComparison.InvariantCultureIgnoreCase))
+                    StringComparison.InvariantCultureIgnoreCase) ||
+                !Guid.TryParse(principal.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) ||
+                userId == Guid.Empty)
             {
                 result.AddError(Errors.InvalidToken);
                 return result;
             }
-            result.SetData(principal);
+            result.SetData(userId);
             return result;
 
         }

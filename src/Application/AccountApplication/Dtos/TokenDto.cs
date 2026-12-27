@@ -1,5 +1,4 @@
-﻿using System.IdentityModel.Tokens.Jwt;
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace Application.AccountApplication.Dtos;
 
@@ -17,10 +16,10 @@ public class TokenDto
     [JsonPropertyName("expires_in")]
     public int ExpiresIn { get; set; }
 
-    public TokenDto(JwtSecurityToken securityToken)
+    public TokenDto(string accessToken, int expiresIn)
     {
-        AccessToken = new JwtSecurityTokenHandler().WriteToken(securityToken);
+        AccessToken = accessToken;
         TokenType = "Bearer";
-        ExpiresIn = (int)(securityToken.ValidTo - DateTime.UtcNow).TotalSeconds;
+        ExpiresIn = expiresIn;
     }
 }

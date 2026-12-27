@@ -1,9 +1,11 @@
 using System.Data;
 using System.Globalization;
 using Api.Extentions;
-using Application.Common.DataInitializer;
+using Application;
 using Domain.Aggregates.Identity;
+using Infrastructure;
 using Infrastructure.Persistance;
+using Infrastructure.Seeding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -34,15 +36,15 @@ internal static class ProvisioningCommands
 
             var identity = StartupSettings.ReadProvisioning(builder.Configuration, command != Migrate);
             var admin = command == BootstrapAdmin ? ReadAdmin(builder.Configuration) : null;
-            builder.Services.AddDbContext(builder.Configuration);
-            builder.Services.AddHttpContextAccessor();
-            builder.Services.AddCustomMediateR();
+            builder.Services.AddInfrastructurePersistence(builder.Configuration.GetConnectionString("SqlServer"));
+            builder.Services.AddApiCurrentUser();
+            builder.Services.AddApplicationDomainEvents();
             if (identity is not null)
             {
-                builder.Services.AddPermissionCaching(builder.Configuration, builder.Environment);
-                builder.Services.AddCustomIdentity(identity);
-                builder.Services.AddScoped<RoleDataInitializer>();
-                builder.Services.AddScoped<UserDataInitializer>();
+                var (permissionCache, permissionRedis) = StartupSettings.ReadPermissionCache(builder.Configuration, redis: null);
+                builder.Services.AddInfrastructurePermissionCache(permissionCache, permissionRedis, builder.Environment);
+                builder.Services.AddInfrastructureIdentity(identity);
+                builder.Services.AddInfrastructureSeeding();
             }
 
             await using var app = builder.Build();

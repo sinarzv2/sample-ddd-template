@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Application.AccountApplication.Queries;
+using Application.Abstractions;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 

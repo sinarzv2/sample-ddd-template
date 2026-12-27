@@ -1,49 +1,44 @@
 ﻿
 using Application.AccountApplication.Dtos;
-using Application.Common.JwtServices;
+using Application.Abstractions;
 using Common.Models;
 using Common.Resources.Messages;
-using Domain.Aggregates.Identity;
 using Domain.SeedWork;
-using Microsoft.AspNetCore.Identity;
 
 namespace Application.AccountApplication.Commands;
 
 public class LoginCommandHandler : ICommandHandler<LoginCommand, TokenDto>
 {
-    private readonly UserManager<User> _userManager;
-    private readonly SignInManager<User> _signInManager;
-    private readonly IJwtService _jwtService;
+    private readonly IAccountSessions _accounts;
+    private readonly ITokenIssuer _tokens;
 
-    public LoginCommandHandler(UserManager<User> userManager, SignInManager<User> signInManager, IJwtService jwtService)
+    public LoginCommandHandler(IAccountSessions accounts, ITokenIssuer tokens)
     {
-        _userManager = userManager;
-        _signInManager = signInManager;
-        _jwtService = jwtService;
+        _accounts = accounts;
+        _tokens = tokens;
     }
 
     public async Task<FluentResult<TokenDto>> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
         var result = new FluentResult<TokenDto>();
-        var user = await _userManager.FindByNameAsync(request.UserName!);
+        var user = await _accounts.FindByUsernameAsync(request.UserName!);
         if (user is null || !user.IsActive)
         {
             result.AddError(Errors.InvalidUsernameOrPassword);
             return result;
         }
 
-        var signIn = await _signInManager.CheckPasswordSignInAsync(user, request.Password!, lockoutOnFailure: true);
-        if (!signIn.Succeeded)
+        if (!await _accounts.CheckPasswordAsync(user, request.Password!))
         {
             result.AddError(Errors.InvalidUsernameOrPassword);
             return result;
         }
 
-        var tokenModel = await _jwtService.GenerateAsync(user);
+        var tokenModel = await _tokens.GenerateAsync(user);
         cancellationToken.ThrowIfCancellationRequested();
         var refreshToken = user.SetNewRefreshToken(DateTime.UtcNow);
-        var update = await _userManager.UpdateAsync(user);
-        if (!update.Succeeded)
+        var update = await _accounts.SaveRefreshSessionAsync(user);
+        if (!update.IsSuccess)
         {
             result.AddError(Errors.InvalidUsernameOrPassword);
             return result;

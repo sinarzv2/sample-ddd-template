@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using Api.Filters;
 using Application.AccountApplication.Dtos;
 using Application.AccountApplication.Queries;
-using Application.Common.JwtServices;
+using Application.Abstractions;
 using Common.Constant;
 using Common.Models;
 using Domain.Aggregates.Identity;
@@ -75,7 +75,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         var result = await users.CreateAsync(user, "Sample_Test1");
         Assert.True(result.Succeeded, string.Join(", ", result.Errors.Select(error => error.Description)));
         _userId = user.Id;
-        _token = (await scope.ServiceProvider.GetRequiredService<IJwtService>().GenerateAsync(user)).AccessToken;
+        _token = (await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().GenerateAsync(user)).AccessToken;
         _client = CreateClient(_first);
         _other = CreateClient(_second);
     }
@@ -136,7 +136,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         using var client = CreateClient(tokenMode);
         await using var scope = tokenMode.Services.CreateAsyncScope();
         var user = (await scope.ServiceProvider.GetRequiredService<UserManager<User>>().FindByNameAsync(UserName))!;
-        var tokens = scope.ServiceProvider.GetRequiredService<IJwtService>();
+        var tokens = scope.ServiceProvider.GetRequiredService<ITokenIssuer>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             (await tokens.GenerateAsync(user)).AccessToken);
         await ChangeUser(_second, (users, current) => users.RemoveClaimAsync(current, WeatherClaim));

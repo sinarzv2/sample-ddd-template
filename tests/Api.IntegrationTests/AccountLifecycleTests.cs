@@ -9,7 +9,7 @@ using System.Text.Json;
 using Application.AccountApplication.Commands;
 using Application.AccountApplication.Dtos;
 using Application.Common.Exceptions;
-using Application.Common.JwtServices;
+using Application.Abstractions;
 using Common.Constant;
 using Common.Models;
 using Common.Resources.Messages;
@@ -143,7 +143,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         async Task<string> IssueAccessToken()
         {
-            var token = await scope.ServiceProvider.GetRequiredService<IJwtService>().GenerateAsync(user);
+            var token = await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().GenerateAsync(user);
             return token.AccessToken;
         }
 

@@ -1,9 +1,10 @@
+using Application.Abstractions;
 using Application.AccountApplication.Queries;
 using MediatR;
 
-namespace Api.Filters;
+namespace Infrastructure.Permissions;
 
-internal sealed class RequestPermissionLookup
+public sealed class RequestPermissionLookup
 {
     private readonly IMediator _mediator;
     private readonly IEffectivePermissionCache? _cache;

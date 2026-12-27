@@ -7,7 +7,7 @@ using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Persistance.Configuration.IdentityConfiguration;
 using MediatR;
-using Microsoft.AspNetCore.Http;
+using Application.Abstractions;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -18,17 +18,17 @@ namespace Infrastructure.Persistance;
 
 public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClaim, UserRole, UserLogin, RoleClaim, UserToken>
 {
-    private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly ICurrentUser _currentUser;
 
     private readonly IPublisher _publisher;
     private readonly ILogger<ApplicationDbContext> _logger;
     private (IDbContextTransaction Transaction, List<IDomainEvent> Events)? _transactionEvents;
 
-    public ApplicationDbContext(DbContextOptions options, IHttpContextAccessor httpContextAccessor, IPublisher publisher,
+    public ApplicationDbContext(DbContextOptions options, ICurrentUser currentUser, IPublisher publisher,
         ILogger<ApplicationDbContext>? logger = null)
         : base(options)
     {
-        _httpContextAccessor = httpContextAccessor;
+        _currentUser = currentUser;
         _publisher = publisher;
         _logger = logger ?? NullLogger<ApplicationDbContext>.Instance;
     }
@@ -138,7 +138,7 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, Guid, UserClai
         }
 
         var now = DateTime.Now;
-        var actor = _httpContextAccessor.HttpContext?.User.Identity?.Name;
+        var actor = _currentUser.Name;
         foreach (var entry in entries)
         {
             if (entry.State is not (EntityState.Added or EntityState.Modified))

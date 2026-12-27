@@ -1,56 +1,47 @@
 ﻿using Application.AccountApplication.Dtos;
-using Application.Common.JwtServices;
+using Application.Abstractions;
 using Common.Models;
 using Common.Resources.Messages;
-using Domain.Aggregates.Identity;
 using Domain.SeedWork;
-using Microsoft.AspNetCore.Identity;
-using System.Security.Claims;
 
 namespace Application.AccountApplication.Commands;
 
 public class RefreshTokenCommandHandler : ICommandHandler<RefreshTokenCommand, TokenDto>
 {
-    private readonly IJwtService _jwtService;
-    private readonly UserManager<User> _userManager;
+    private readonly ITokenIssuer _tokens;
+    private readonly IAccountSessions _accounts;
 
-    public RefreshTokenCommandHandler(IJwtService jwtService, UserManager<User> userManager)
+    public RefreshTokenCommandHandler(ITokenIssuer tokens, IAccountSessions accounts)
     {
-        _jwtService = jwtService;
-        _userManager = userManager;
+        _tokens = tokens;
+        _accounts = accounts;
     }
 
     public async Task<FluentResult<TokenDto>> Handle(RefreshTokenCommand request, CancellationToken cancellationToken)
     {
         var result = new FluentResult<TokenDto>();
-        var principal = _jwtService.GetPrincipalFromExpiredToken(request.AccessToken);
-        if (!principal.IsSuccess)
+        var subject = _tokens.GetRefreshSubject(request.AccessToken);
+        if (!subject.IsSuccess)
         {
-            result.AddErrors(principal.Errors);
-            return result;
-        }
-        var userIdClaim = principal.Data.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (!Guid.TryParse(userIdClaim, out var userId) || userId == Guid.Empty)
-        {
-            result.AddError(Errors.InvalidToken);
+            result.AddErrors(subject.Errors);
             return result;
         }
 
-        var user = await _userManager.FindByIdAsync(userId.ToString());
+        var user = await _accounts.FindByIdAsync(subject.Data);
         if (user is null || !user.IsActive ||
             user.RefreshToken?.IsValid(request.RefreshToken, DateTime.UtcNow) != true ||
-            await _userManager.IsLockedOutAsync(user))
+            await _accounts.IsLockedOutAsync(user))
         {
             result.AddError(Errors.InvalidRefreshToken);
             return result;
         }
-        var tokenModel = await _jwtService.GenerateAsync(user);
+        var tokenModel = await _tokens.GenerateAsync(user);
         cancellationToken.ThrowIfCancellationRequested();
         var refreshToken = user.SetNewRefreshToken(DateTime.UtcNow);
 
         // Identity checks and advances the user's concurrency stamp in the same write as rotation.
-        var update = await _userManager.UpdateAsync(user);
-        if (!update.Succeeded)
+        var update = await _accounts.SaveRefreshSessionAsync(user);
+        if (!update.IsSuccess)
         {
             result.AddError(Errors.InvalidRefreshToken);
             return result;

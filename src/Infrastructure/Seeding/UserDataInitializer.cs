@@ -3,7 +3,7 @@ using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Microsoft.AspNetCore.Identity;
 
-namespace Application.Common.DataInitializer;
+namespace Infrastructure.Seeding;
 
 public sealed class UserDataInitializer
 {

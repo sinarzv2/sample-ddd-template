@@ -1,4 +1,4 @@
-namespace Application.Common.DataInitializer;
+namespace Infrastructure.Seeding;
 
 public sealed class DataInitializationException : Exception
 {
