@@ -1,4 +1,5 @@
-﻿using SharedKernel.Results;
+using Common.Resources.Messages;
+using SharedKernel.Results;
 using Domain.Aggregates.Orders.ValueObjects;
 using Domain.Aggregates.Products;
 using Domain.SeedWork;
@@ -39,7 +40,7 @@ public class Order : AggregateRoot
 
         if (hasAny)
         {
-            result.AddError("این محصول قبلا به سبد خرید اضافه شده است!");
+            result.AddError(Errors.DuplicateOrderItem);
 
             return result;
         }

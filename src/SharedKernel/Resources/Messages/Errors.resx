@@ -154,12 +154,57 @@
     <value>شماره تلفن همراه قبلا تایید شده است!</value>
   </data>
   <data name="UnexpectedError" xml:space="preserve">
-    <value>خطای ناشناخته‌ای صورت گرفته است! لطفا با تیم پشتیبانی تماس حاصل فرمایید.</value>
+    <value>خطای ناشناخته ای صورت گرفته است! لطفا با تیم پشتیبانی تماس حاصل فرمایید.</value>
   </data>
   <data name="UserNotFound" xml:space="preserve">
     <value>کاربر پیدا نشد.</value>
   </data>
   <data name="YouAreNotLoggedIn" xml:space="preserve">
     <value>شما وارد نشده اید.</value>
+  </data>
+  <data name="AmbiguousApiVersion" xml:space="preserve">
+    <value>درخواست باید فقط یک نسخه API را مشخص کند.</value>
+  </data>
+  <data name="ApiVersionRequired" xml:space="preserve">
+    <value>تعیین نسخه API الزامی است.</value>
+  </data>
+  <data name="DuplicateEmail" xml:space="preserve">
+    <value>نشانی پست الکترونیکی وارد شده در سیستم وجود دارد.</value>
+  </data>
+  <data name="DuplicateOrderItem" xml:space="preserve">
+    <value>این محصول قبلا به سبد خرید اضافه شده است!</value>
+  </data>
+  <data name="DuplicateUsername" xml:space="preserve">
+    <value>نام کاربری وارد شده در سیستم وجود دارد.</value>
+  </data>
+  <data name="IdentityOperationFailed" xml:space="preserve">
+    <value>انجام عملیات حساب کاربری ممکن نشد.</value>
+  </data>
+  <data name="InvalidApiVersion" xml:space="preserve">
+    <value>نسخه API در درخواست معتبر نیست.</value>
+  </data>
+  <data name="InvalidIdentityPassword" xml:space="preserve">
+    <value>کلمه عبور با الزامات امنیتی سازگار نیست.</value>
+  </data>
+  <data name="InvalidJson" xml:space="preserve">
+    <value>بدنه درخواست JSON معتبر نیست.</value>
+  </data>
+  <data name="InvalidRequest" xml:space="preserve">
+    <value>اطلاعات درخواست معتبر نیست.</value>
+  </data>
+  <data name="MethodNotAllowed" xml:space="preserve">
+    <value>روش ارسال درخواست برای این مسیر مجاز نیست.</value>
+  </data>
+  <data name="RequestBodyRequired" xml:space="preserve">
+    <value>ارسال بدنه درخواست الزامی است.</value>
+  </data>
+  <data name="RouteNotFound" xml:space="preserve">
+    <value>مسیر یا نسخه درخواستی API یافت نشد.</value>
+  </data>
+  <data name="UnsupportedApiVersion" xml:space="preserve">
+    <value>نسخه درخواستی API پشتیبانی نمی شود.</value>
+  </data>
+  <data name="UnsupportedMediaType" xml:space="preserve">
+    <value>نوع محتوای درخواست پشتیبانی نمی شود.</value>
   </data>
 </root>

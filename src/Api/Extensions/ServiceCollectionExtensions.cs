@@ -55,6 +55,7 @@ public static class ServiceCollectionExtensions
             };
 
             options.RequireHttpsMetadata = false;
+            options.IncludeErrorDetails = false;
             options.SaveToken = true;
             options.TokenValidationParameters = validationParameters;
             // Invalid bearer credentials leave public endpoints available to anonymous callers.
@@ -70,6 +71,15 @@ public static class ServiceCollectionExtensions
                     context.Response.Headers.WWWAuthenticate = JwtBearerDefaults.AuthenticationScheme;
                     var apiResult = new FluentResult();
                     apiResult.AddError(Errors.YouAreNotLoggedIn);
+                    return context.Response.WriteAsJsonAsync(apiResult);
+                },
+                OnForbidden = context =>
+                {
+                    if (context.Response.HasStarted)
+                        return Task.CompletedTask;
+
+                    var apiResult = new FluentResult();
+                    apiResult.AddError(Errors.AuthorizationFailed);
                     return context.Response.WriteAsJsonAsync(apiResult);
                 }
             };

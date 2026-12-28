@@ -20,15 +20,8 @@ public class ValidateCommandBehavior<TRequest, TResponse> : IPipelineBehavior<TR
         foreach (var validator in _validators)
         {
             var validation = await validator.ValidateAsync(request, cancellationToken);
-            var errors = validation.Errors.Select(s => s.ErrorMessage).ToList();
-            list.AddRange(errors);
+            list.AddRange(validation.Errors.Select(ResourceValidationMessage.ForFailure));
         }
-
-        //var errors2 = _validators
-        //    .Select(v => v.Validate(request))
-        //    .SelectMany(result => result.Errors)
-        //    .Select(s => s.ErrorMessage)
-        //    .ToList();
 
         if (list.Any())
             throw new MultiplyMessageException(list);

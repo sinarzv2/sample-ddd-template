@@ -1,3 +1,4 @@
+using Api.Common;
 using Api.Common.Authentication;
 using Api.Common.Middlewares;
 using Api.Common.Startup;
@@ -5,8 +6,10 @@ using Api.Extensions;
 using Api.Filters;
 using Application;
 using Autofac.Extensions.DependencyInjection;
+using Common.Resources.Messages;
 using Infrastructure.Configuration;
 using Infrastructure;
+using SharedKernel.Results;
 
 if (ProvisioningCommands.IsCommand(args))
     return await ProvisioningCommands.RunAsync(args);
@@ -37,7 +40,24 @@ builder.Services.AddInfrastructurePermissionCache(permissionCache, permissionRed
 
 builder.Services.AddSingleton(new PermissionAuthorizationOptions(siteSettings.UseTokenClaim));
 builder.Services.AddScoped<PermissionAuthorizationFilter>();
-builder.Services.AddControllers(options => options.Filters.AddService<PermissionAuthorizationFilter>());
+builder.Services.AddProblemDetails();
+builder.Services.AddControllers(options =>
+    {
+        options.Filters.AddService<PermissionAuthorizationFilter>();
+        options.ModelBindingMessageProvider.SetMissingRequestBodyRequiredValueAccessor(() => Errors.RequestBodyRequired);
+    })
+    .AddJsonOptions(options => options.AllowInputFormatterExceptionMessages = false)
+    .ConfigureApiBehaviorOptions(options =>
+    {
+        options.InvalidModelStateResponseFactory = ApiFailureResponses.InvalidModelState;
+        foreach (var (status, error) in options.ClientErrorMapping)
+            error.Title = ApiFailureResponses.ForStatusCode(status);
+    });
+
+builder.Services.Configure<RequestLocalizationOptions>(options => options
+    .SetDefaultCulture("en-US")
+    .AddSupportedCultures("fa-IR", "en-US")
+    .AddSupportedUICultures("fa-IR", "en-US"));
 
 builder.Services.AddEndpointsApiExplorer();
 
@@ -45,13 +65,25 @@ builder.Services.AddJwtAuthentication(siteSettings.JwtSettings);
 
 builder.Services.AddSwagger(siteSettings);
 
-builder.Services.AddApiVersioning();
+builder.Services.AddApiVersioning().AddMvc();
+// Install after versioning registers its writers and before the default writers can handle a response.
+builder.Services.Insert(0, ServiceDescriptor.Singleton<IProblemDetailsWriter, ApiVersionProblemDetailsWriter>());
 
 var app = builder.Build();
 
+app.UseRequestLocalization();
 app.UseCustomExceptionHandler();
 
 app.UseHttpsRedirection();
+
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/api"), api => api.UseStatusCodePages(
+    async status =>
+    {
+        var response = status.HttpContext.Response;
+        var result = new FluentResult();
+        result.AddError(ApiFailureResponses.ForStatusCode(response.StatusCode));
+        await response.WriteAsJsonAsync(result);
+    }));
 
 app.UseRouting();
 

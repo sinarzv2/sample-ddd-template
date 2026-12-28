@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -118,7 +118,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="AccessToken" xml:space="preserve">
-    <value>AccessToken</value>
+    <value>توکن دسترسی</value>
   </data>
   <data name="Age" xml:space="preserve">
     <value>سن</value>
@@ -208,7 +208,7 @@
     <value>استان</value>
   </data>
   <data name="RefreshToken" xml:space="preserve">
-    <value>RefreshToken</value>
+    <value>توکن تمدید</value>
   </data>
   <data name="SerialNumber" xml:space="preserve">
     <value>شماره سریال</value>

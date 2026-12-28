@@ -1,6 +1,5 @@
 using Application.Abstractions;
 using SharedKernel.Results;
-using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
@@ -60,17 +59,7 @@ internal sealed class IdentityAccounts : IAccountRegistration, IAccountSessions,
             record.DomainEventSource = user;
             try
             {
-                var change = await _users.ChangePasswordAsync(record, currentPassword, newPassword);
-                var result = new FluentResult();
-                if (!change.Succeeded)
-                {
-                    var mismatch = _users.ErrorDescriber.PasswordMismatch().Code;
-                    result.AddErrors(change.Errors.Select(error => error.Code == mismatch
-                        ? Errors.InvalidCurrentPassword
-                        : error.Description));
-                }
-
-                return result;
+                return ToResult(await _users.ChangePasswordAsync(record, currentPassword, newPassword));
             }
             finally
             {
@@ -94,7 +83,7 @@ internal sealed class IdentityAccounts : IAccountRegistration, IAccountSessions,
     private static FluentResult ToResult(IdentityResult identityResult)
     {
         var result = new FluentResult();
-        result.AddErrors(identityResult.Errors.Select(error => error.Description));
+        result.AddErrors(identityResult.Errors.Select(error => IdentityFailureMessages.FromCode(error.Code)));
         return result;
     }
 }

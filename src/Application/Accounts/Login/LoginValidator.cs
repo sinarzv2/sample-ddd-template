@@ -1,4 +1,4 @@
-﻿using Application.Common;
+using Application.Common;
 using Common.Resources;
 using FluentValidation;
 
@@ -11,12 +11,12 @@ public class LoginValidator : AbstractValidator<LoginCommand>
         RuleFor(u => u.UserName)
             .Cascade(CascadeMode.Stop)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .WithName(DataDictionary.Username);
 
         RuleFor(u => u.Password)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .WithName(DataDictionary.Password);
     }
 }

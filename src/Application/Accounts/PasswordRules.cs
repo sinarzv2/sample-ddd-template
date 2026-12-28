@@ -11,14 +11,14 @@ internal static class PasswordRules
         return rule
             .Cascade(CascadeMode.Stop)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .MinimumLength(Password.MinLength)
-            .WithMessage(ConstantValidation.MinLength)
+            .WithResourceMessage(ConstantValidation.MinLength)
             .MaximumLength(Password.MaxLength)
-            .WithMessage(ConstantValidation.MaxLength)
+            .WithResourceMessage(ConstantValidation.MaxLength)
             .Matches(Password.RegularExpression)
-            .WithMessage(ConstantValidation.RegularExpression)
+            .WithResourceMessage(ConstantValidation.RegularExpression)
             .Must(password => password!.Any(char.IsDigit))
-            .WithMessage(ConstantValidation.ContainNumber);
+            .WithResourceMessage(ConstantValidation.ContainNumber);
     }
 }

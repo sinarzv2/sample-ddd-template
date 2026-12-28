@@ -58,6 +58,24 @@ namespace Common.Resources.Messages {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to درخواست باید فقط یک نسخه API را مشخص کند..
+        /// </summary>
+        public static string AmbiguousApiVersion {
+            get {
+                return ResourceManager.GetString("AmbiguousApiVersion", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to تعیین نسخه API الزامی است..
+        /// </summary>
+        public static string ApiVersionRequired {
+            get {
+                return ResourceManager.GetString("ApiVersionRequired", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to احراز هویت ناموفق.
         /// </summary>
         public static string AuthenticationFailed {
@@ -83,7 +101,7 @@ namespace Common.Resources.Messages {
                 return ResourceManager.GetString("AuthorizationFailed", resourceCulture);
             }
         }
-
+        
         /// <summary>
         ///   Looks up a localized string similar to خطا در دیسریالایز کردن.
         /// </summary>
@@ -103,11 +121,56 @@ namespace Common.Resources.Messages {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to نشانی پست الکترونیکی وارد شده در سیستم وجود دارد..
+        /// </summary>
+        public static string DuplicateEmail {
+            get {
+                return ResourceManager.GetString("DuplicateEmail", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to این محصول قبلا به سبد خرید اضافه شده است!.
+        /// </summary>
+        public static string DuplicateOrderItem {
+            get {
+                return ResourceManager.GetString("DuplicateOrderItem", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to نام کاربری وارد شده در سیستم وجود دارد..
+        /// </summary>
+        public static string DuplicateUsername {
+            get {
+                return ResourceManager.GetString("DuplicateUsername", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to نشانی پست الکترونیکی قبلا تایید شده است!.
         /// </summary>
         public static string EmailAddressAlreadyVerified {
             get {
                 return ResourceManager.GetString("EmailAddressAlreadyVerified", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to انجام عملیات حساب کاربری ممکن نشد..
+        /// </summary>
+        public static string IdentityOperationFailed {
+            get {
+                return ResourceManager.GetString("IdentityOperationFailed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to نسخه API در درخواست معتبر نیست..
+        /// </summary>
+        public static string InvalidApiVersion {
+            get {
+                return ResourceManager.GetString("InvalidApiVersion", resourceCulture);
             }
         }
         
@@ -121,11 +184,38 @@ namespace Common.Resources.Messages {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to کلمه عبور با الزامات امنیتی سازگار نیست..
+        /// </summary>
+        public static string InvalidIdentityPassword {
+            get {
+                return ResourceManager.GetString("InvalidIdentityPassword", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to بدنه درخواست JSON معتبر نیست..
+        /// </summary>
+        public static string InvalidJson {
+            get {
+                return ResourceManager.GetString("InvalidJson", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to رفرش توکن معتبر نمی باشد..
         /// </summary>
         public static string InvalidRefreshToken {
             get {
                 return ResourceManager.GetString("InvalidRefreshToken", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to اطلاعات درخواست معتبر نیست..
+        /// </summary>
+        public static string InvalidRequest {
+            get {
+                return ResourceManager.GetString("InvalidRequest", resourceCulture);
             }
         }
         
@@ -157,6 +247,15 @@ namespace Common.Resources.Messages {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to روش ارسال درخواست برای این مسیر مجاز نیست..
+        /// </summary>
+        public static string MethodNotAllowed {
+            get {
+                return ResourceManager.GetString("MethodNotAllowed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to شماره تلفن همراه قبلا تایید شده است!.
         /// </summary>
         public static string PhoneNumberAlreadyVerified {
@@ -166,11 +265,47 @@ namespace Common.Resources.Messages {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to خطای ناشناخته‌ای صورت گرفته است! لطفا با تیم پشتیبانی تماس حاصل فرمایید..
+        ///   Looks up a localized string similar to ارسال بدنه درخواست الزامی است..
+        /// </summary>
+        public static string RequestBodyRequired {
+            get {
+                return ResourceManager.GetString("RequestBodyRequired", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to مسیر یا نسخه درخواستی API یافت نشد..
+        /// </summary>
+        public static string RouteNotFound {
+            get {
+                return ResourceManager.GetString("RouteNotFound", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to خطای ناشناخته ای صورت گرفته است! لطفا با تیم پشتیبانی تماس حاصل فرمایید..
         /// </summary>
         public static string UnexpectedError {
             get {
                 return ResourceManager.GetString("UnexpectedError", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to نسخه درخواستی API پشتیبانی نمی شود..
+        /// </summary>
+        public static string UnsupportedApiVersion {
+            get {
+                return ResourceManager.GetString("UnsupportedApiVersion", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to نوع محتوای درخواست پشتیبانی نمی شود..
+        /// </summary>
+        public static string UnsupportedMediaType {
+            get {
+                return ResourceManager.GetString("UnsupportedMediaType", resourceCulture);
             }
         }
         

@@ -1,4 +1,4 @@
-﻿using Application.Common;
+using Application.Common;
 using Common.Resources;
 using FluentValidation;
 
@@ -10,7 +10,7 @@ public class RevokeTokenValidator : AbstractValidator<RevokeTokenCommand>
     {
         RuleFor(u => u.UserId)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .WithName(DataDictionary.UserId);
     }
 }

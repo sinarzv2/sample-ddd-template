@@ -1,4 +1,4 @@
-﻿using Application.Common;
+using Application.Common;
 using Common.Resources;
 using Common.Resources.Messages;
 using FluentValidation;
@@ -11,7 +11,7 @@ public class ChangePasswordValidator : AbstractValidator<ChangePasswordCommand>
     {
         RuleFor(u => u.CurrentPassword)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .WithName(DataDictionary.CurrentPassword);
 
         RuleFor(u => u.NewPassword)
@@ -20,9 +20,9 @@ public class ChangePasswordValidator : AbstractValidator<ChangePasswordCommand>
 
         RuleFor(u => u.ConfirmNewPassword)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .Must((model, confirmPassword) => model.NewPassword == confirmPassword)
-            .WithMessage(Validations.ConfirmPassword)
+            .WithResourceMessage(Validations.ConfirmPassword)
             .WithName(DataDictionary.ConfirmPassword);
     }
 }

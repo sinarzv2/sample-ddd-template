@@ -58,7 +58,7 @@ namespace Common.Resources {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to AccessToken.
+        ///   Looks up a localized string similar to توکن دسترسی.
         /// </summary>
         public static string AccessToken {
             get {
@@ -328,7 +328,7 @@ namespace Common.Resources {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to RefreshToken.
+        ///   Looks up a localized string similar to توکن تمدید.
         /// </summary>
         public static string RefreshToken {
             get {

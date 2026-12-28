@@ -24,13 +24,11 @@ public class CustomExceptionHandlerMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly ILogger<CustomExceptionHandlerMiddleware> _logger;
-    private readonly IWebHostEnvironment _env;
     public CustomExceptionHandlerMiddleware(RequestDelegate next,
         IWebHostEnvironment env,
         ILogger<CustomExceptionHandlerMiddleware> logger)
     {
         _next = next;
-        _env = env;
         _logger = logger;
     }
 
@@ -65,7 +63,7 @@ public class CustomExceptionHandlerMiddleware
             else
             {
                 context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-                result.AddError(_env.IsDevelopment() ? exception.ToString() : Errors.UnexpectedError);
+                result.AddError(Errors.UnexpectedError);
             }
 
             await context.Response.WriteAsJsonAsync(result);

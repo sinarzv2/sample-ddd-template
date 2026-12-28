@@ -1,4 +1,4 @@
-﻿using Application.Common;
+using Application.Common;
 using Common.Resources;
 using FluentValidation;
 
@@ -10,12 +10,12 @@ public class RefreshTokenValidator : AbstractValidator<RefreshTokenCommand>
     {
         RuleFor(u => u.AccessToken)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .WithName(DataDictionary.AccessToken);
 
         RuleFor(u => u.RefreshToken)
             .NotEmpty()
-            .WithMessage(ConstantValidation.Required)
+            .WithResourceMessage(ConstantValidation.Required)
             .WithName(DataDictionary.RefreshToken);
     }
 }

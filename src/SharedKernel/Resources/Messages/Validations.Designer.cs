@@ -130,7 +130,7 @@ namespace Common.Resources.Messages {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to کد {0} صحیح نمی‌باشد!.
+        ///   Looks up a localized string similar to کد {0} صحیح نمی باشد!.
         /// </summary>
         public static string InvalidCode {
             get {
