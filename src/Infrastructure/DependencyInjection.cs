@@ -3,10 +3,13 @@ using Application.Abstractions.Persistence;
 using Infrastructure.Configuration;
 using Infrastructure.Identity;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Mapping;
 using Infrastructure.Permissions;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Readers;
 using Infrastructure.Persistence.Repositories;
 using Infrastructure.Seeding;
+using MapsterMapper;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +23,9 @@ public static class DependencyInjection
 {
     public static void AddInfrastructurePersistence(this IServiceCollection services, string? connectionString)
     {
+        services.AddSingleton(_ => InfrastructureMappings.Create());
+        services.AddScoped<IMapper, ServiceMapper>();
+
         services.AddDbContext<ApplicationDbContext>((provider, options) =>
         {
             options.UseSqlServer(connectionString);
@@ -28,6 +34,7 @@ public static class DependencyInjection
         });
         services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<ApplicationDbContext>());
         services.AddScoped<IPermissionReader, PermissionReader>();
+        services.AddScoped<IDiscountCouponSummaryReader, DiscountCouponSummaryReader>();
         services.AddScoped<IDiscountCouponRepository, DiscountCouponRepository>();
     }
 

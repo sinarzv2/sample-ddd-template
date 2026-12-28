@@ -2,12 +2,15 @@ using Application;
 using Application.Abstractions;
 using Application.Abstractions.Persistence;
 using Application.DiscountCoupons.Create;
+using Application.DiscountCoupons.GetSummary;
 using Autofac.Extensions.DependencyInjection;
 using Domain.Aggregates.DiscountCoupons;
 using Domain.Aggregates.DiscountCoupons.Events;
 using Domain.SeedWork;
 using Infrastructure;
 using Infrastructure.Persistence;
+using Mapster;
+using MapsterMapper;
 using MediatR;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -15,12 +18,104 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Api.IntegrationTests;
 
 public sealed class DiscountCouponPersistenceTests
 {
+    [Fact]
+    public void SummaryReaderAndMapperAreScopedAndShareTheCompiledConfiguration()
+    {
+        using var factory = new TestingApiFactory();
+        using var first = factory.Services.CreateScope();
+        using var second = factory.Services.CreateScope();
+        var firstReader = first.ServiceProvider.GetRequiredService<IDiscountCouponSummaryReader>();
+        var secondReader = second.ServiceProvider.GetRequiredService<IDiscountCouponSummaryReader>();
+        var firstMapper = first.ServiceProvider.GetRequiredService<IMapper>();
+        var secondMapper = second.ServiceProvider.GetRequiredService<IMapper>();
+
+        Assert.Same(firstReader, first.ServiceProvider.GetRequiredService<IDiscountCouponSummaryReader>());
+        Assert.NotSame(firstReader, secondReader);
+        Assert.Same(firstMapper, first.ServiceProvider.GetRequiredService<IMapper>());
+        Assert.NotSame(firstMapper, secondMapper);
+        Assert.Same(first.ServiceProvider.GetRequiredService<TypeAdapterConfig>(), firstMapper.Config);
+        Assert.Same(firstMapper.Config, secondMapper.Config);
+        Assert.NotSame(TypeAdapterConfig.GlobalSettings, firstMapper.Config);
+    }
+
+    [CouponSqlServerFact]
+    public Task SummaryQueryProjectsHistoricalCouponInOneSqlCommand()
+    {
+        var observer = new SummarySqlObserver();
+        return WithDatabase(async services =>
+        {
+            var from = new DateTime(2019, 2, 1);
+            var to = from.AddDays(10);
+            var coupon = DiscountCoupon.Create(35, from, to, businessDate: from).Data;
+            var otherCoupon = DiscountCoupon.Create(10, from, to, businessDate: from).Data;
+            await using (var writer = services.CreateAsyncScope())
+            {
+                var repository = writer.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
+                await repository.AddAsync(coupon, CancellationToken.None);
+                await repository.AddAsync(otherCoupon, CancellationToken.None);
+                await writer.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChangesAsync();
+            }
+
+            observer.Reads.Clear();
+            await using var reader = services.CreateAsyncScope();
+            var sender = reader.ServiceProvider.GetRequiredService<ISender>();
+            var found = await sender.Send(new GetDiscountCouponSummaryQuery(coupon.Id));
+
+            Assert.True(found.IsSuccess);
+            Assert.Equal(new DiscountCouponSummary
+            {
+                Id = coupon.Id,
+                DiscountPercent = 35,
+                ValidDateFrom = from,
+                ValidDateTo = to
+            }, found.Data);
+            AssertSummarySql(Assert.Single(observer.Reads), coupon.Id);
+            Assert.Empty(reader.ServiceProvider.GetRequiredService<ApplicationDbContext>().ChangeTracker.Entries());
+
+            observer.Reads.Clear();
+            var missingId = Guid.NewGuid();
+            var missing = await sender.Send(new GetDiscountCouponSummaryQuery(missingId));
+            Assert.True(missing.IsSuccess);
+            Assert.Null(missing.Data);
+            AssertSummarySql(Assert.Single(observer.Reads), missingId);
+        }, services => services.ConfigureDbContext<ApplicationDbContext>(options => options.AddInterceptors(observer)));
+    }
+
+    private static void AssertSummarySql(SummarySqlRead read, Guid id)
+    {
+        Assert.Equal(new[] { "DiscountPercent", "Id", "ValidDateFrom", "ValidDateTo" }, read.Columns.Order());
+        Assert.Contains("FROM [DiscountCoupons]", read.Sql);
+        Assert.DoesNotContain("JOIN", read.Sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("*", read.Sql);
+
+        var parameter = Assert.Single(read.Parameters, item => Equals(item.Value, id));
+        Assert.Matches(@"(?i)\bWHERE\s+\[[^\]]+\]\.\[Id\]\s*=\s*" + Regex.Escape(parameter.Name), read.Sql);
+    }
+
+    private sealed record SummarySqlRead(string Sql, string[] Columns, (string Name, object Value)[] Parameters);
+
+    private sealed class SummarySqlObserver : DbCommandInterceptor
+    {
+        public List<SummarySqlRead> Reads { get; } = new();
+
+        public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            Reads.Add(new SummarySqlRead(command.CommandText,
+                Enumerable.Range(0, result.FieldCount).Select(result.GetName).ToArray(),
+                command.Parameters.Cast<DbParameter>().Select(parameter => (parameter.ParameterName, parameter.Value!))
+                    .ToArray()));
+            return ValueTask.FromResult(result);
+        }
+    }
+
     [CouponSqlServerFact]
     public Task CreateCommandUsesScopedUnitOfWorkAndPublishesAfterCommit() => WithDatabase(async services =>
     {
@@ -451,7 +546,8 @@ public sealed class DiscountCouponPersistenceTests
         }
     }
 
-    private static async Task WithDatabase(Func<IServiceProvider, Task> test)
+    private static async Task WithDatabase(Func<IServiceProvider, Task> test,
+        Action<IServiceCollection>? configure = null)
     {
         var connection = new SqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable(CouponSqlServerFactAttribute.ConnectionStringVariable))
@@ -460,6 +556,7 @@ public sealed class DiscountCouponPersistenceTests
             AttachDBFilename = string.Empty
         };
         var registrations = CreateRegistrations(connection.ConnectionString);
+        configure?.Invoke(registrations);
         await using var services = BuildProvider(registrations);
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();

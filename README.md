@@ -172,6 +172,9 @@ The test projects are `tests/Domain.Tests/Domain.Tests.csproj`,
 on a case-sensitive filesystem. Tests that require SQL Server or Redis are opt-in
 and require disposable instances.
 
+Mapster is a supported Infrastructure feature for read projections. See the
+[coupon summary and mapping extension example](docs/step-15a-mapster-projections.md).
+
 With the API startup settings supplied as described above, compare the SQL Server
 model to its migration snapshot with the repository's EF tool.
 

@@ -17,7 +17,7 @@ public sealed class ArchitectureTests
         "EntityFramework", "Microsoft.EntityFrameworkCore",
         "Microsoft.AspNet", "Microsoft.AspNetCore", "Microsoft.Extensions.Identity",
         "StackExchange.Redis", "Microsoft.Extensions.Caching.StackExchangeRedis", "ServiceStack.Redis", "NRedisStack",
-        "Microsoft.IdentityModel", "System.IdentityModel"
+        "Microsoft.IdentityModel", "System.IdentityModel", "Mapster", "MapsterMapper"
     };
 
     [Theory]
