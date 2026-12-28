@@ -26,7 +26,7 @@ namespace Api.IntegrationTests;
 public sealed class DiscountCouponPersistenceTests
 {
     [Fact]
-    public void SummaryReaderAndMapperAreScopedAndShareTheCompiledConfiguration()
+    public void SummaryReaderIsTransientAndScopedMappersShareTheCompiledConfiguration()
     {
         using var factory = new TestingApiFactory();
         using var first = factory.Services.CreateScope();
@@ -36,7 +36,7 @@ public sealed class DiscountCouponPersistenceTests
         var firstMapper = first.ServiceProvider.GetRequiredService<IMapper>();
         var secondMapper = second.ServiceProvider.GetRequiredService<IMapper>();
 
-        Assert.Same(firstReader, first.ServiceProvider.GetRequiredService<IDiscountCouponSummaryReader>());
+        Assert.NotSame(firstReader, first.ServiceProvider.GetRequiredService<IDiscountCouponSummaryReader>());
         Assert.NotSame(firstReader, secondReader);
         Assert.Same(firstMapper, first.ServiceProvider.GetRequiredService<IMapper>());
         Assert.NotSame(firstMapper, secondMapper);

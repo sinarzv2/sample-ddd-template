@@ -1,12 +1,13 @@
 using Application.Abstractions.Persistence;
 using Application.DiscountCoupons.GetSummary;
+using Infrastructure.Registration;
 using Mapster;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Persistence.Readers;
 
 internal sealed class DiscountCouponSummaryReader(ApplicationDbContext context, TypeAdapterConfig mapping)
-    : IDiscountCouponSummaryReader
+    : IDiscountCouponSummaryReader, ITransientService
 {
     public Task<DiscountCouponSummary?> FindByIdAsync(Guid id, CancellationToken cancellationToken) =>
         context.Database.SqlQueryRaw<DiscountCouponSummaryRow>("""

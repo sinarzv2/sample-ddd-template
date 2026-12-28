@@ -8,6 +8,7 @@ using Infrastructure.Permissions;
 using Infrastructure.Persistence;
 using Infrastructure.Persistence.Readers;
 using Infrastructure.Persistence.Repositories;
+using Infrastructure.Registration;
 using Infrastructure.Seeding;
 using MapsterMapper;
 using Microsoft.AspNetCore.Identity;
@@ -34,8 +35,17 @@ public static class DependencyInjection
         });
         services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<ApplicationDbContext>());
         services.AddScoped<IPermissionReader, PermissionReader>();
-        services.AddScoped<IDiscountCouponSummaryReader, DiscountCouponSummaryReader>();
-        services.AddScoped<IDiscountCouponRepository, DiscountCouponRepository>();
+
+        services.Scan(scan => scan
+            .FromAssemblies(typeof(DependencyInjection).Assembly)
+            .AddClasses(classes => classes.AssignableTo<IScopedService>()
+                .Where(type => type == typeof(DiscountCouponRepository)), publicOnly: false)
+            .As<IDiscountCouponRepository>()
+            .WithScopedLifetime()
+            .AddClasses(classes => classes.AssignableTo<ITransientService>()
+                .Where(type => type == typeof(DiscountCouponSummaryReader)), publicOnly: false)
+            .As<IDiscountCouponSummaryReader>()
+            .WithTransientLifetime());
     }
 
     public static void AddInfrastructureIdentity(this IServiceCollection services, IdentitySettings settings)

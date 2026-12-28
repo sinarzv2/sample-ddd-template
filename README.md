@@ -175,6 +175,9 @@ and require disposable instances.
 Mapster is a supported Infrastructure feature for read projections. See the
 [coupon summary and mapping extension example](docs/step-15a-mapster-projections.md).
 
+Scrutor registers selected Infrastructure services. See the
+[service registration conventions](docs/step-15b-scrutor-registration.md) for new projects.
+
 With the API startup settings supplied as described above, compare the SQL Server
 model to its migration snapshot with the repository's EF tool.
 

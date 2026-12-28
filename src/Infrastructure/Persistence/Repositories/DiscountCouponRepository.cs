@@ -1,10 +1,11 @@
 using Application.Abstractions.Persistence;
 using Domain.Aggregates.DiscountCoupons;
 using Infrastructure.Core;
+using Infrastructure.Registration;
 
 namespace Infrastructure.Persistence.Repositories;
 
-internal sealed class DiscountCouponRepository : IDiscountCouponRepository
+internal sealed class DiscountCouponRepository : IDiscountCouponRepository, IScopedService
 {
     private readonly Repository<DiscountCoupon> _repository;
 

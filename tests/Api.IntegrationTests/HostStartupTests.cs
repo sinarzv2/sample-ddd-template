@@ -5,6 +5,7 @@ using Application.Accounts.Revoke;
 using Application.Accounts.ChangePassword;
 using Application.Accounts.GetClaims;
 using Application.Accounts.Dtos;
+using Application.Abstractions.Persistence;
 using Infrastructure;
 using Application.Abstractions;
 using SharedKernel.Results;
@@ -15,7 +16,12 @@ using Application.Messaging;
 using Application.Common;
 using Application.Common.Exceptions;
 using Domain.Aggregates.Identity;
+using Domain.Aggregates.DiscountCoupons;
+using Domain.SharedKernel.ValueObjects;
 using FluentValidation;
+using Infrastructure.Core;
+using Infrastructure.Registration;
+using Infrastructure.Seeding;
 using MediatR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -25,6 +31,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
@@ -125,6 +132,76 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.Same(reader, firstScope.ServiceProvider.GetRequiredService<IPermissionReader>());
         Assert.NotSame(reader, secondScope.ServiceProvider.GetRequiredService<IPermissionReader>());
         Assert.Single(firstScope.ServiceProvider.GetServices<IPermissionReader>());
+    }
+
+    [Fact]
+    public void Scans_only_the_internal_coupon_services_as_their_intended_contracts()
+    {
+        Assert.IsType<Autofac.Extensions.DependencyInjection.AutofacServiceProvider>(_factory.Services);
+        using var firstScope = _factory.Services.CreateScope();
+        using var secondScope = _factory.Services.CreateScope();
+        var first = firstScope.ServiceProvider;
+        var second = secondScope.ServiceProvider;
+
+        var repository = Assert.Single(first.GetServices<IDiscountCouponRepository>());
+        Assert.IsAssignableFrom<IScopedService>(repository);
+        Assert.True(repository.GetType().IsNotPublic);
+        Assert.Same(repository, first.GetRequiredService<IDiscountCouponRepository>());
+        Assert.NotSame(repository, Assert.Single(second.GetServices<IDiscountCouponRepository>()));
+
+        var reader = Assert.Single(first.GetServices<IDiscountCouponSummaryReader>());
+        Assert.IsAssignableFrom<ITransientService>(reader);
+        Assert.True(reader.GetType().IsNotPublic);
+        Assert.NotSame(reader, first.GetRequiredService<IDiscountCouponSummaryReader>());
+        Assert.NotSame(reader, Assert.Single(second.GetServices<IDiscountCouponSummaryReader>()));
+
+        var queryRow = typeof(ApplicationDbContext).Assembly
+            .GetType("Infrastructure.Persistence.Readers.DiscountCouponSummaryRow", throwOnError: true)!;
+        Assert.Null(first.GetService(queryRow));
+        Assert.Null(first.GetService<Repository<DiscountCoupon>>());
+        Assert.Null(first.GetService<RoleDataInitializer>());
+        Assert.Null(first.GetService<UserDataInitializer>());
+        Assert.Null(first.GetService(repository.GetType()));
+        Assert.Null(first.GetService(reader.GetType()));
+        Assert.Empty(first.GetServices<IScopedService>());
+        Assert.Empty(first.GetServices<ITransientService>());
+    }
+
+    [Fact]
+    public void Explicit_identity_aliases_and_unit_of_work_share_their_scoped_instances()
+    {
+        using var firstScope = _factory.Services.CreateScope();
+        using var secondScope = _factory.Services.CreateScope();
+        var first = firstScope.ServiceProvider;
+        var second = secondScope.ServiceProvider;
+
+        var accounts = Assert.Single(first.GetServices<IAccountRegistration>());
+        Assert.Same(accounts, Assert.Single(first.GetServices<IAccountSessions>()));
+        Assert.Same(accounts, Assert.Single(first.GetServices<IAccountPasswords>()));
+        Assert.Same(accounts, first.GetRequiredService(accounts.GetType()));
+        Assert.NotSame(accounts, second.GetRequiredService<IAccountRegistration>());
+
+        var context = Assert.Single(first.GetServices<ApplicationDbContext>());
+        Assert.Same(context, first.GetRequiredService<ApplicationDbContext>());
+        Assert.Same(context, Assert.Single(first.GetServices<IUnitOfWork>()));
+        var secondContext = Assert.Single(second.GetServices<ApplicationDbContext>());
+        Assert.NotSame(context, secondContext);
+        Assert.Same(secondContext, Assert.Single(second.GetServices<IUnitOfWork>()));
+    }
+
+    [Fact]
+    public async Task Password_change_notification_invokes_the_discovered_handler_once()
+    {
+        var logger = new Mock<ILogger<UserPasswordChangedEventHandler>>();
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton(logger.Object)));
+        using var scope = factory.Services.CreateScope();
+        var publisher = scope.ServiceProvider.GetRequiredService<IPublisher>();
+        var domainEvent = new UserPasswordChangedEvent(FullName.Default, emailAddress: null);
+
+        await publisher.Publish(new DomainEventNotification<UserPasswordChangedEvent>(domainEvent));
+
+        Assert.Single(logger.Invocations.Where(invocation => invocation.Method.Name == nameof(ILogger.Log)));
     }
 
     [Fact]
