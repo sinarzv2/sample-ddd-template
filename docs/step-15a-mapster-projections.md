@@ -8,16 +8,24 @@ coupons remain readable. The query is available through MediatR and adds no HTTP
 
 `AddInfrastructurePersistence` registers a shared, isolated `TypeAdapterConfig`
 and a scoped `IMapper`. `InfrastructureMappings` registers the mapping from
-`DiscountCouponSummaryRow` to `DiscountCouponSummary` and compiles both mapping
-and projection expressions. Keep registrations in that configuration before
-compilation and treat the config resolved from DI as read-only.
+`DiscountCoupon` to `DiscountCouponSummary`. It maps the ID explicitly and
+unwraps the percentage and date value objects. Both explicit mapping and
+destination-member checks are enabled. Register mappings before compiling the
+mapping and projection expressions and treat the config resolved from DI as
+read-only.
 
-The reader starts with a composable SQL query over the four stored scalar
-columns. The aggregate's EF value converters serve the repository and its domain
-rehydration rules. The read query uses the stored scalar values directly, so
-keep table and column names aligned with migrations. EF composes the ID predicate
-and Mapster projection before execution. Domain factories and explicit identity,
-token and permission mappings serve their existing paths.
+The reader starts with `context.DiscountCoupons.AsNoTracking()`, filters by ID,
+applies Mapster's `ProjectToType<DiscountCouponSummary>(mapping)`, and executes
+`SingleOrDefaultAsync(cancellationToken)`. EF Core generates one SQL Server
+query with a parameterized ID predicate and four result columns. The
+projection reads those columns without materializing a coupon aggregate.
+
+The EF value converters reject a stored percentage outside the allowed range
+or a date with a time component. The summary query propagates those failures.
+The existing API exception middleware logs such failures and writes a generic
+HTTP 500 error envelope when a query is invoked from an API request. Date
+ordering is an aggregate rehydration rule. The summary returns the stored dates
+even when they are reversed.
 
 ## Extension example
 
@@ -26,13 +34,13 @@ Application DTO with `Guid Id` and `int DiscountPercent` init properties.
 Register its projection in `InfrastructureMappings.Create` before compilation.
 
 ```csharp
-config.NewConfig<DiscountCouponSummaryRow, CouponDiscountDto>()
-    .Map(dto => dto.Id, row => row.Id)
-    .Map(dto => dto.DiscountPercent, row => row.DiscountPercent);
+config.NewConfig<DiscountCoupon, CouponDiscountDto>()
+    .Map(dto => dto.Id, coupon => coupon.Id)
+    .Map(dto => dto.DiscountPercent, coupon => coupon.DiscountPercent.Value);
 ```
 
 In the new reader, apply `ProjectToType<CouponDiscountDto>(mapping)` to the
-filtered `IQueryable<DiscountCouponSummaryRow>` before its async terminal
+filtered `IQueryable<DiscountCoupon>` before its async terminal
 operation. Verify the resulting SQL and result columns on SQL Server for each
 new projection.
 
@@ -45,6 +53,9 @@ can create and drop test databases, then run:
 dotnet test tests/Api.IntegrationTests -c Release --filter FullyQualifiedName~DiscountCouponPersistenceTests
 ```
 
-The summary test verifies historical dates, missing IDs, the selected columns,
-the parameterized server-side predicate, a single SQL read per lookup, and an
-empty change tracker.
+The SQL Server tests verify historical dates, missing IDs, cancellation,
+invalid stored values, and the generic error envelope at the middleware
+boundary. The SQL interceptor checks for one command per completed lookup,
+one ID parameter, exactly four result columns, and zero joins. The tests also
+check the change tracker. An architecture test checks production query source
+for handwritten SQL.

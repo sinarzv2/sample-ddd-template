@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Api.Controllers;
 using Domain.SeedWork;
@@ -101,6 +102,29 @@ public sealed class ArchitectureTests
         var result = types.ShouldNot().HaveDependencyOn("Infrastructure").GetResult();
 
         Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void Production_source_does_not_use_handwritten_sql_queries()
+    {
+        var root = FindSourceRoot();
+        var queryApis = new Regex(
+            @"\b(?:FromSql(?:Raw|Interpolated)?|SqlQuery(?:Raw)?|ExecuteSql(?:Raw|Interpolated)?(?:Async)?|GetDbConnection|CreateCommand|SqlConnection|SqlCommand|Dapper)\b");
+        var sqlStatements = new Regex(
+            """"(?i)"{1,}\s*(?:SELECT\s+\S|INSERT\s+INTO\b|UPDATE\s+\S+\s+SET\b|DELETE\s+FROM\b|MERGE\s+INTO\b)"""");
+        var violations = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+        {
+            var path = Path.GetRelativePath(root, file);
+            if (path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "Migrations"))
+                continue;
+
+            var source = File.ReadAllText(file);
+            if (queryApis.IsMatch(source) || sqlStatements.IsMatch(source))
+                violations.Add(path);
+        }
+
+        Assert.Empty(violations);
     }
 
     private static void AssertAllowedApplicationDependency(string reference)

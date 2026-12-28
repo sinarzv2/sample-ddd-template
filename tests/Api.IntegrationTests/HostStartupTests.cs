@@ -155,9 +155,8 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.NotSame(reader, first.GetRequiredService<IDiscountCouponSummaryReader>());
         Assert.NotSame(reader, Assert.Single(second.GetServices<IDiscountCouponSummaryReader>()));
 
-        var queryRow = typeof(ApplicationDbContext).Assembly
-            .GetType("Infrastructure.Persistence.Readers.DiscountCouponSummaryRow", throwOnError: true)!;
-        Assert.Null(first.GetService(queryRow));
+        Assert.Null(typeof(ApplicationDbContext).Assembly
+            .GetType("Infrastructure.Persistence.Readers.DiscountCouponSummaryRow"));
         Assert.Null(first.GetService<Repository<DiscountCoupon>>());
         Assert.Null(first.GetService<RoleDataInitializer>());
         Assert.Null(first.GetService<UserDataInitializer>());

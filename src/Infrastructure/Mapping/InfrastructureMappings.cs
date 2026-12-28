@@ -1,5 +1,5 @@
 using Application.DiscountCoupons.GetSummary;
-using Infrastructure.Persistence.Readers;
+using Domain.Aggregates.DiscountCoupons;
 using Mapster;
 
 namespace Infrastructure.Mapping;
@@ -14,11 +14,11 @@ internal static class InfrastructureMappings
             RequireDestinationMemberSource = true
         };
 
-        config.NewConfig<DiscountCouponSummaryRow, DiscountCouponSummary>()
-            .Map(dto => dto.Id, row => row.Id)
-            .Map(dto => dto.DiscountPercent, row => row.DiscountPercent)
-            .Map(dto => dto.ValidDateFrom, row => row.ValidDateFrom)
-            .Map(dto => dto.ValidDateTo, row => row.ValidDateTo);
+        config.NewConfig<DiscountCoupon, DiscountCouponSummary>()
+            .Map(dto => dto.Id, coupon => coupon.Id)
+            .Map(dto => dto.DiscountPercent, coupon => coupon.DiscountPercent.Value)
+            .Map(dto => dto.ValidDateFrom, coupon => coupon.ValidDateFrom.Value!.Value)
+            .Map(dto => dto.ValidDateTo, coupon => coupon.ValidDateTo.Value!.Value);
 
         config.Compile();
         config.CompileProjection();

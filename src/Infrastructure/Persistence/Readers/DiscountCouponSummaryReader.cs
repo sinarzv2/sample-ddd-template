@@ -10,19 +10,8 @@ internal sealed class DiscountCouponSummaryReader(ApplicationDbContext context, 
     : IDiscountCouponSummaryReader, ITransientService
 {
     public Task<DiscountCouponSummary?> FindByIdAsync(Guid id, CancellationToken cancellationToken) =>
-        context.Database.SqlQueryRaw<DiscountCouponSummaryRow>("""
-                SELECT [Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo]
-                FROM [DiscountCoupons]
-                """)
-            .Where(row => row.Id == id)
+        context.DiscountCoupons.AsNoTracking()
+            .Where(coupon => coupon.Id == id)
             .ProjectToType<DiscountCouponSummary>(mapping)
             .SingleOrDefaultAsync(cancellationToken);
-}
-
-internal sealed class DiscountCouponSummaryRow
-{
-    public Guid Id { get; init; }
-    public int DiscountPercent { get; init; }
-    public DateTime ValidDateFrom { get; init; }
-    public DateTime ValidDateTo { get; init; }
 }
