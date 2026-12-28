@@ -15,7 +15,6 @@ using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -106,23 +105,21 @@ public sealed class ProductionFailureMessageTests
             ["SiteSettings:IdentitySettings:RequireUniqueEmail"] = "true",
             ["SiteSettings:IdentitySettings:PasswordRequireNonAlphanumeric"] = "true"
         });
-        await using var connection = new SqliteConnection("Data Source=:memory:");
-        await connection.OpenAsync();
-        connection.CreateFunction("NEWSEQUENTIALID", () => Guid.NewGuid().ToString().ToUpperInvariant());
-        connection.CreateFunction("GETDATE", () => DateTime.UtcNow);
+        var connectionString = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
         using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IDbContextOptionsConfiguration<ApplicationDbContext>>();
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
-            services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection));
+            services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString)
+                .AddInterceptors(new SqliteTestFunctions()));
             services.AddScoped<IUserValidator<IdentityUserRecord>, AdditionalIdentityFailures>();
         }));
-        await using (var scope = host.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureCreatedAsync();
-            var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
-            Assert.True((await roles.CreateAsync(new IdentityRoleRecord { Name = ConstantRoles.User })).Succeeded);
-        }
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.OpenConnectionAsync();
+        await db.Database.EnsureCreatedAsync();
+        var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
+        Assert.True((await roles.CreateAsync(new IdentityRoleRecord { Name = ConstantRoles.User })).Succeeded);
 
         using var client = CreateClient(host, culture);
         using var created = await client.PostAsJsonAsync(route + "/Register", Registration(Input, Email));

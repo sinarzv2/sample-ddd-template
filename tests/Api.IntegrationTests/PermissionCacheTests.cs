@@ -42,6 +42,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     private readonly string _secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private readonly string _encryption = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
     private readonly SqlCounts _sql = new();
+    private readonly SimulatedPermissionReadFailure _permissionReadFailure = new();
     private readonly QueryGate _gate = new();
     private readonly ITestOutputHelper _output;
     private readonly List<WebApplicationFactory<Program>> _hosts = new();
@@ -121,8 +122,9 @@ public sealed class PermissionCacheTests : IAsyncLifetime
 
         await using var scope = _second.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"DELETE FROM UserClaims WHERE UserId = {_userId} AND ClaimValue = {RevokeClaim.Value}");
+        Assert.Equal(1, await db.UserClaims
+            .Where(claim => claim.UserId == _userId && claim.ClaimValue == RevokeClaim.Value)
+            .ExecuteDeleteAsync());
         sqlBefore = _sql.Snapshot;
         redisBefore = await RedisScriptCalls();
         using var denied = await _client.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
@@ -250,8 +252,9 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await using (var scope = _second.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await db.Database.ExecuteSqlInterpolatedAsync(
-                $"DELETE FROM UserClaims WHERE UserId = {_userId} AND ClaimType = {WeatherClaim.Type}");
+            Assert.Equal(1, await db.UserClaims
+                .Where(claim => claim.UserId == _userId && claim.ClaimType == WeatherClaim.Type)
+                .ExecuteDeleteAsync());
         }
         // A hit halfway through the lifetime must not push the original deadline out.
         await Task.Delay(TimeSpan.FromSeconds(1));
@@ -276,7 +279,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 
     [PermissionServicesFact(needsDocker: true)]
-    public async Task Redis_outage_falls_back_to_sql_and_unavailable_sql_denies()
+    public async Task Redis_outage_falls_back_to_sql_and_simulated_sql_failure_denies()
     {
         await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
         await Check(_client, HttpStatusCode.OK);
@@ -286,17 +289,14 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             var before = _sql.Snapshot;
             await Check(_client, HttpStatusCode.OK);
             Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
-            await SetDatabaseOnline(false);
-            try
+            using (_permissionReadFailure.Enable())
             {
                 await Check(_client, HttpStatusCode.Forbidden);
                 using var denied = await _client.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
                 Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             }
-            finally
-            {
-                await SetDatabaseOnline(true);
-            }
+            Assert.Equal(2, _permissionReadFailure.Attempts);
+            await Check(_client, HttpStatusCode.OK);
         }
         finally
         {
@@ -306,7 +306,12 @@ public sealed class PermissionCacheTests : IAsyncLifetime
 
     private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30, bool useTokenClaim = false)
     {
-        var sql = new SqlConnectionStringBuilder(SqlEndpoint) { InitialCatalog = _database, ConnectTimeout = 2 };
+        var sql = new SqlConnectionStringBuilder(SqlEndpoint)
+        {
+            InitialCatalog = _database,
+            AttachDBFilename = string.Empty,
+            ConnectTimeout = 2
+        };
         var redis = ConfigurationOptions.Parse(RedisEndpoint);
         redis.AsyncTimeout = 500;
         redis.ConnectTimeout = 1000;
@@ -328,7 +333,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             services.Replace(ServiceDescriptor.Scoped(provider =>
                 new DbContextOptionsBuilder<ApplicationDbContext>(
                     (DbContextOptions<ApplicationDbContext>)options.ImplementationFactory!(provider))
-                    .AddInterceptors(_sql).Options));
+                    .AddInterceptors(_sql, _permissionReadFailure).Options));
             services.AddSingleton<IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>(_gate);
             services.AddControllers().AddApplicationPart(typeof(PermissionTestController).Assembly);
         }));
@@ -401,16 +406,6 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         var before = _sql.Snapshot;
         await Check(client, HttpStatusCode.Forbidden);
         Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
-    }
-
-    private async Task SetDatabaseOnline(bool online)
-    {
-        var builder = new SqlConnectionStringBuilder(SqlEndpoint) { InitialCatalog = "master" };
-        await using var connection = new SqlConnection(builder.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"ALTER DATABASE [{_database}] SET {(online ? "ONLINE" : "OFFLINE WITH ROLLBACK IMMEDIATE")}";
-        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task Docker(string operation)

@@ -27,6 +27,7 @@ public sealed class AccountPersistenceTests
 {
     private const string UserName = "disposable-user";
     private const string Password = "Disposable_1";
+    private const string LegacyMigration = "20230806110346_refreshToken";
 
     [PersistenceSqlServerFact]
     public Task Login_and_refresh_rotate_the_session_on_a_fresh_database() => WithDatabase(async factory =>
@@ -61,21 +62,44 @@ public sealed class AccountPersistenceTests
                 var hasher = services.GetRequiredService<IPasswordHasher<IdentityUserRecord>>();
                 var passwordHash = hasher.HashPassword(new IdentityUserRecord { Id = userId }, Password);
                 var legacySession = new string('A', 43) + "=";
-                await db.Database.ExecuteSqlInterpolatedAsync($@"
-                    INSERT INTO Users
-                        (Id, UserName, NormalizedUserName, Email, NormalizedEmail, PhoneNumber,
-                         FirstName, LastName, GenderId, BirthDate, IsActive, PasswordHash, SecurityStamp,
-                         ConcurrencyStamp, EmailConfirmed, PhoneNumberConfirmed, TwoFactorEnabled,
-                         LockoutEnabled, AccessFailedCount, RefreshToken, RefreshTokenExpiryTime)
-                    VALUES
-                        ({userId}, {UserName}, {UserName.ToUpperInvariant()}, {"old@example.test"},
-                         {"OLD@EXAMPLE.TEST"}, {"09120000000"}, {firstName}, {"Account"}, {1}, {birthDate},
-                         1, {passwordHash}, {Guid.NewGuid().ToString()}, {Guid.NewGuid().ToString()},
-                         1, 0, 0, 1, 0, {legacySession}, {DateTime.UtcNow.AddDays(1)});
-                    INSERT INTO Roles (Id, Name, NormalizedName)
-                        VALUES ({roleId}, {ConstantRoles.User}, {ConstantRoles.User.ToUpperInvariant()});
-                    INSERT INTO UserRoles (UserId, RoleId) VALUES ({userId}, {roleId});");
+                Assert.Equal(LegacyMigration, (await db.Database.GetAppliedMigrationsAsync()).Last());
+                await using (var legacy = new LegacyAccountContext(new DbContextOptionsBuilder<LegacyAccountContext>()
+                    .UseSqlServer(db.Database.GetConnectionString()).Options))
+                {
+                    legacy.Add(new LegacyUser
+                    {
+                        Id = userId,
+                        UserName = UserName,
+                        NormalizedUserName = UserName.ToUpperInvariant(),
+                        Email = "old@example.test",
+                        NormalizedEmail = "OLD@EXAMPLE.TEST",
+                        PhoneNumber = "09120000000",
+                        FirstName = firstName,
+                        LastName = "Account",
+                        GenderId = 1,
+                        BirthDate = birthDate,
+                        IsActive = true,
+                        PasswordHash = passwordHash,
+                        SecurityStamp = Guid.NewGuid().ToString(),
+                        ConcurrencyStamp = Guid.NewGuid().ToString(),
+                        EmailConfirmed = true,
+                        LockoutEnabled = true,
+                        RefreshToken = legacySession,
+                        RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(1)
+                    });
+                    legacy.Add(new IdentityRole<Guid>
+                    {
+                        Id = roleId,
+                        Name = ConstantRoles.User,
+                        NormalizedName = ConstantRoles.User.ToUpperInvariant()
+                    });
+                    legacy.Add(new IdentityUserRole<Guid> { UserId = userId, RoleId = roleId });
+                    Assert.Equal(3, await legacy.SaveChangesAsync());
+                    Assert.Equal(legacySession,
+                        await legacy.Set<LegacyUser>().AsNoTracking().Select(user => user.RefreshToken).SingleAsync());
+                }
                 await db.Database.MigrateAsync();
+                Assert.Empty(await db.Database.GetPendingMigrationsAsync());
             }
 
             await using (var read = factory.Services.CreateAsyncScope())
@@ -103,7 +127,7 @@ public sealed class AccountPersistenceTests
             var accountAfterRotation = await verification.ServiceProvider.GetRequiredService<IAccountSessions>()
                 .FindByIdAsync(userId);
             Assert.True(accountAfterRotation?.RefreshToken?.IsValid(refreshToken, DateTime.UtcNow));
-        }, "20230806110346_refreshToken");
+        }, LegacyMigration);
 
     [PersistenceSqlServerFact]
     public Task Existing_protected_session_can_refresh_before_the_next_login() => WithDatabase(async factory =>
@@ -117,9 +141,9 @@ public sealed class AccountPersistenceTests
             Assert.True((await services.GetRequiredService<IMediator>().Send(Registration())).IsSuccess);
             var db = services.GetRequiredService<ApplicationDbContext>();
             userId = await db.Users.Select(user => user.Id).SingleAsync();
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-                UPDATE Users SET RefreshTokenDigest = {session.Digest},
-                    RefreshTokenExpiresAtUtc = {session.ExpiresAtUtc} WHERE Id = {userId};");
+            Assert.Equal(1, await db.Users.Where(user => user.Id == userId).ExecuteUpdateAsync(setters => setters
+                .SetProperty(user => user.RefreshTokenDigest, session.Digest)
+                .SetProperty(user => user.RefreshTokenExpiresAtUtc, session.ExpiresAtUtc)));
         }
 
         string accessToken;
@@ -293,5 +317,35 @@ public sealed class AccountPersistenceTests
         {
             await db.Database.EnsureDeletedAsync();
         }
+    }
+
+    // Used only against the schema created by the shipped legacy migration.
+    private sealed class LegacyAccountContext(DbContextOptions<LegacyAccountContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            var user = builder.Entity<LegacyUser>().ToTable("Users");
+            user.Property(row => row.Id).ValueGeneratedNever();
+            user.Property(row => row.RefreshToken).HasMaxLength(44);
+
+            var role = builder.Entity<IdentityRole<Guid>>().ToTable("Roles");
+            role.Property(row => row.Id).ValueGeneratedNever();
+
+            var membership = builder.Entity<IdentityUserRole<Guid>>().ToTable("UserRoles");
+            membership.HasKey(row => new { row.UserId, row.RoleId });
+            membership.HasOne<LegacyUser>().WithMany().HasForeignKey(row => row.UserId);
+            membership.HasOne<IdentityRole<Guid>>().WithMany().HasForeignKey(row => row.RoleId);
+        }
+    }
+
+    private sealed class LegacyUser : IdentityUser<Guid>
+    {
+        public string FirstName { get; init; } = null!;
+        public string LastName { get; init; } = null!;
+        public int GenderId { get; init; }
+        public DateTime BirthDate { get; init; }
+        public bool IsActive { get; init; }
+        public string RefreshToken { get; init; } = null!;
+        public DateTime RefreshTokenExpiryTime { get; init; }
     }
 }

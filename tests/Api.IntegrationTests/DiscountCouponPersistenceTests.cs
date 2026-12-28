@@ -19,6 +19,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -226,7 +228,9 @@ public sealed class DiscountCouponPersistenceTests
 
         var failure = await Assert.ThrowsAsync<DbUpdateException>(() => sender.Send(command));
 
-        Assert.Equal(547, Assert.IsType<SqlException>(failure.InnerException).Number);
+        var sqlError = Assert.IsType<SqlException>(failure.InnerException);
+        Assert.Equal(547, sqlError.Number);
+        Assert.Contains("FK_TestOutbox_AllowedDiscountPercent", sqlError.Message, StringComparison.Ordinal);
         Assert.Equal(1, observer.SaveCount);
         Assert.Equal(0, observer.CommitCount);
         Assert.Equal(1, observer.CouponInsertCount);
@@ -300,7 +304,7 @@ public sealed class DiscountCouponPersistenceTests
     public Task ReadCoupon_RejectsOutOfRangePercent() => WithDatabase(async services =>
     {
         await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await using var storage = OpenStorage(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
         var repository = scope.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
         var from = new DateTime(2020, 1, 1);
@@ -309,9 +313,8 @@ public sealed class DiscountCouponPersistenceTests
         foreach (var percent in new[] { 101, -1 })
         {
             var id = Guid.NewGuid();
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-                INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
-                VALUES ({id}, {percent}, {from}, {to})");
+            storage.Add(new CouponRow(id, percent, from, to));
+            await storage.SaveChangesAsync();
 
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => repository.FindByIdAsync(id, CancellationToken.None));
@@ -351,9 +354,9 @@ public sealed class DiscountCouponPersistenceTests
         var from = new DateTime(2020, 1, 2);
         var to = from.AddDays(-1);
         var id = Guid.NewGuid();
-        await db.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
-            VALUES ({id}, {25}, {from}, {to})");
+        await using var storage = OpenStorage(db);
+        storage.Add(new CouponRow(id, 25, from, to));
+        await storage.SaveChangesAsync();
 
         const string message = "DiscountCoupon.ValidDateTo must be on or after ValidDateFrom.";
         var untrackedFailure = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -377,6 +380,7 @@ public sealed class DiscountCouponPersistenceTests
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var date = new DateTime(2020, 1, 1);
+        await using var storage = OpenStorage(db);
 
         foreach (var (from, to, field) in new[]
         {
@@ -385,9 +389,8 @@ public sealed class DiscountCouponPersistenceTests
         })
         {
             var id = Guid.NewGuid();
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-                INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
-                VALUES ({id}, {25}, {from}, {to})");
+            storage.Add(new CouponRow(id, 25, from, to));
+            await storage.SaveChangesAsync();
 
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => db.DiscountCoupons.AsNoTracking().SingleAsync(coupon => coupon.Id == id));
@@ -405,20 +408,21 @@ public sealed class DiscountCouponPersistenceTests
     {
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await using var storage = OpenStorage(db);
         var provinceId = Guid.Parse("AD6FBB80-48CE-4788-B940-50F6D522B70B");
         Assert.Equal("Tehran", (await db.Provinces.SingleAsync(province => province.Id == provinceId)).Name.Value);
 
         var validCityId = Guid.NewGuid();
-        await db.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO [Cities] ([Id], [Name], [ProvinceId]) VALUES ({validCityId}, {"Valid City"}, {provinceId})");
+        storage.Add(new CityRow(validCityId, "Valid City", provinceId));
+        await storage.SaveChangesAsync();
         Assert.Equal("Valid City", (await db.Cities.SingleAsync(city => city.Id == validCityId)).Name.Value);
 
         foreach (var name in new[] { "\t\u00a0", "Private  Test Name" })
         {
             var invalidId = Guid.NewGuid();
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-                INSERT INTO [Provinces] ([Id], [Name]) VALUES ({invalidId}, {name});
-                INSERT INTO [Cities] ([Id], [Name], [ProvinceId]) VALUES ({invalidId}, {name}, {provinceId});");
+            storage.Add(new ProvinceRow(invalidId, name));
+            storage.Add(new CityRow(invalidId, name, provinceId));
+            await storage.SaveChangesAsync();
 
             var cityFailure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => db.Cities.SingleAsync(city => city.Id == invalidId));
@@ -443,10 +447,10 @@ public sealed class DiscountCouponPersistenceTests
         var expiredFrom = today.AddDays(-7);
         var expiredTo = today.AddDays(-2);
 
-        await db.Database.ExecuteSqlInterpolatedAsync($@"
-            INSERT INTO [DiscountCoupons] ([Id], [DiscountPercent], [ValidDateFrom], [ValidDateTo])
-            VALUES ({activeId}, {100}, {activeFrom}, {activeTo}),
-                   ({expiredId}, {0}, {expiredFrom}, {expiredTo})");
+        await using var storage = OpenStorage(db);
+        storage.AddRange(new CouponRow(activeId, 100, activeFrom, activeTo),
+            new CouponRow(expiredId, 0, expiredFrom, expiredTo));
+        await storage.SaveChangesAsync();
 
         var coupons = await db.DiscountCoupons.AsNoTracking().ToDictionaryAsync(coupon => coupon.Id);
 
@@ -472,6 +476,24 @@ public sealed class DiscountCouponPersistenceTests
         return new CreateDiscountCouponCommand(percent, from, from.AddDays(2));
     }
 
+    private static StoredRowsContext OpenStorage(ApplicationDbContext db) =>
+        new(new DbContextOptionsBuilder<StoredRowsContext>().UseSqlServer(db.Database.GetConnectionString()).Options);
+
+    // Maps storage types directly so fixtures bypass the production materialization converters.
+    private sealed class StoredRowsContext(DbContextOptions<StoredRowsContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            builder.Entity<CouponRow>().ToTable("DiscountCoupons").Property(row => row.Id).ValueGeneratedNever();
+            builder.Entity<ProvinceRow>().ToTable("Provinces").Property(row => row.Id).ValueGeneratedNever();
+            builder.Entity<CityRow>().ToTable("Cities").Property(row => row.Id).ValueGeneratedNever();
+        }
+    }
+
+    private sealed record CouponRow(Guid Id, int DiscountPercent, DateTime ValidDateFrom, DateTime ValidDateTo);
+    private sealed record ProvinceRow(Guid Id, string Name);
+    private sealed record CityRow(Guid Id, string Name, Guid ProvinceId);
+
     private static IServiceCollection CreateRegistrations(string connectionString)
     {
         var registrations = new ServiceCollection();
@@ -487,15 +509,16 @@ public sealed class DiscountCouponPersistenceTests
         {
             await using var scope = services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await db.Database.ExecuteSqlRawAsync("""
-                CREATE TABLE TestOutbox (
-                    CouponId uniqueidentifier PRIMARY KEY REFERENCES DiscountCoupons(Id),
-                    DiscountPercent int NOT NULL CHECK (DiscountPercent < 40)
-                )
-                """);
-
             var observer = new WriteObserver();
             var connectionString = db.Database.GetConnectionString()!;
+            var schemaOptions = new DbContextOptionsBuilder<OutboxSchemaContext>().UseSqlServer(connectionString).Options;
+            await using (var schema = new OutboxSchemaContext(schemaOptions))
+            {
+                await schema.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+                schema.AddRange(Enumerable.Range(0, 40).Select(percent => new AllowedOutboxPercent(percent)));
+                await schema.SaveChangesAsync();
+            }
+
             var registrations = CreateRegistrations(connectionString);
             var options = new DbContextOptionsBuilder<OutboxTestContext>()
                 .UseSqlServer(connectionString, sql => sql.MaxBatchSize(1))
@@ -517,11 +540,34 @@ public sealed class DiscountCouponPersistenceTests
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
-            var outbox = builder.Entity<TestOutboxRow>();
-            outbox.ToTable("TestOutbox").HasKey(row => row.CouponId);
-            outbox.HasOne<DiscountCoupon>().WithOne().HasForeignKey<TestOutboxRow>(row => row.CouponId);
+            ConfigureOutbox<DiscountCoupon>(builder);
         }
     }
+
+    private sealed class OutboxSchemaContext(DbContextOptions<OutboxSchemaContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            builder.Entity<OutboxCoupon>().ToTable("DiscountCoupons", table => table.ExcludeFromMigrations());
+            ConfigureOutbox<OutboxCoupon>(builder);
+        }
+    }
+
+    private static void ConfigureOutbox<TCoupon>(ModelBuilder builder) where TCoupon : class
+    {
+        var allowed = builder.Entity<AllowedOutboxPercent>().ToTable("TestOutboxAllowedPercent");
+        allowed.HasKey(row => row.Percent);
+        allowed.Property(row => row.Percent).ValueGeneratedNever();
+
+        var outbox = builder.Entity<TestOutboxRow>().ToTable("TestOutbox");
+        outbox.HasKey(row => row.CouponId);
+        outbox.HasOne<TCoupon>().WithOne().HasForeignKey<TestOutboxRow>(row => row.CouponId);
+        outbox.HasOne<AllowedOutboxPercent>().WithMany().HasForeignKey(row => row.DiscountPercent)
+            .HasConstraintName("FK_TestOutbox_AllowedDiscountPercent");
+    }
+
+    private sealed record OutboxCoupon(Guid Id);
+    private sealed record AllowedOutboxPercent(int Percent);
 
     private sealed class TestOutboxRow
     {

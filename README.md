@@ -57,7 +57,7 @@ In `.env`, set `ACCEPT_EULA=Y` after reviewing and accepting the SQL Server lice
 docker compose config --quiet
 docker compose up -d --wait --wait-timeout 240
 docker compose ps
-docker compose exec -T sqlserver sh -ec 'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; exec /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -C -b -Q "SET NOCOUNT ON; SELECT 1"'
+docker compose exec -T sqlserver sh -ec 'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; exec /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -C -b -l 4 </dev/null'
 docker compose exec -T redis sh -ec 'export REDISCLI_AUTH="$REDIS_PASSWORD"; exec redis-cli -e PING'
 ```
 
@@ -91,7 +91,7 @@ An existing `D:/Docker/SampleTemplate/sqlserver` directory stays in place. The e
 
 ### Phase A storage verification
 
-Docker Desktop 4.103.0 with WSL 2 and Compose 5.8.1 was tested with a disposable project, a separate VHDX on drive D, fresh Windows bind directories, and loopback ports 31435, 36379 and 39200. Compose validated for both profiles. The default services started with `ELASTIC_PASSWORD` empty. Authenticated SQL `SELECT 1` returned `1`, Redis returned `PONG` with AOF enabled, and authenticated Elasticsearch cluster health reached green. The Windows API applied both EF Core migrations. Two `--bootstrap` runs left one `Admin` role and one `User` role. After all three containers were recreated, SQL retained its migrations, roles and test row, Redis retained its test key, and Elasticsearch retained its document and reached yellow health.
+Docker Desktop 4.103.0 with WSL 2 and Compose 5.8.1 was tested with a disposable project, a separate VHDX on drive D, fresh Windows bind directories, and loopback ports 31435, 36379 and 39200. Compose validated for both profiles. The default services started with `ELASTIC_PASSWORD` empty. SQL Server accepted an authenticated connection, Redis returned `PONG` with AOF enabled, and authenticated Elasticsearch cluster health reached green. The Windows API applied both EF Core migrations. Two `--bootstrap` runs left one `Admin` role and one `User` role. After all three containers were recreated, SQL retained its migrations, roles and test row, Redis retained its test key, and Elasticsearch retained its document and reached yellow health.
 
 ### Configure and run the Windows API
 
@@ -186,56 +186,21 @@ dotnet tool restore
 dotnet ef migrations has-pending-model-changes --project src/Infrastructure --startup-project src/Api --configuration Release --no-build
 ```
 
+### EF-only database access
+
+- Use EF Core LINQ for reads and tracked changes or `ExecuteUpdateAsync` and `ExecuteDeleteAsync` for writes. For bulk tests, filter by the fixture key and assert the affected row count. EF bulk writes bypass change tracking and its invalidation hooks.
+- Map legacy or malformed rows with a separate EF context using the stored scalar types. Keep production converters and materializers in the path being tested. Apply actual migrations with `MigrateAsync` or `IMigrator` when testing schema compatibility. Use EF-generated schema for test-only tables and a disposable database for every schema-changing test.
+- Use a scoped interceptor or a disposable service control to exercise failures. Label injected failures as simulated and assert that the fault fired. An interceptor may read EF-generated command text for query-shape assertions.
+- Keep handwritten SQL, raw EF commands, direct ADO.NET commands, and SQL scripts out of application code, tests, provisioning and examples. CI runs `pwsh -File .github/scripts/check-ef-only.ps1`. Its existing schema metadata exceptions cover the SQL Server defaults and filtered indexes carried by the current model and migration history. Use structured EF migration operations for new schema changes.
+
 ### Audit persisted coupons and place names
 
-Before deploying the materialization checks, run the queries below against the
-target SQL Server database using an account with read access to these tables.
-The output contains row IDs and failed rules. Run against a readable replica
-or during a low-traffic window if the tables are large.
+Before deploying the materialization checks, use a read-only EF Core context and an account with read access to `DiscountCoupons`, `Cities` and `Provinces`. Map the rows to primitive storage types, as in the `StoredRowsContext` fixture in `DiscountCouponPersistenceTests`. For an audit, map the inspected values as nullable so an unexpected null can be reported. Stream ID and column projections with `AsNoTracking` and `AsAsyncEnumerable`. Use a readable replica or a low-traffic window for large tables.
 
-```sql
-SELECT c.Id, issue.FailedRule
-FROM dbo.DiscountCoupons AS c
-CROSS APPLY (VALUES
-    ('DiscountPercent outside 0 through 100',
-        CASE WHEN c.DiscountPercent IS NULL OR c.DiscountPercent NOT BETWEEN 0 AND 100 THEN 1 ELSE 0 END),
-    ('Invalid validity range',
-        CASE WHEN c.ValidDateFrom IS NULL OR c.ValidDateTo IS NULL OR c.ValidDateTo < c.ValidDateFrom
-             THEN 1 ELSE 0 END),
-    ('ValidDateFrom has a time component',
-        CASE WHEN c.ValidDateFrom <> CONVERT(date, c.ValidDateFrom) THEN 1 ELSE 0 END),
-    ('ValidDateTo has a time component',
-        CASE WHEN c.ValidDateTo <> CONVERT(date, c.ValidDateTo) THEN 1 ELSE 0 END)
-) AS issue(FailedRule, Failed)
-WHERE issue.Failed = 1;
+- Report a coupon's ID and each failed rule. Check that the stored percent is present and in the range 0–100, both dates are present and ordered, and each date equals its `Date` component. Check validity independently of today's date.
+- Report the table and ID for each invalid or noncanonical place name. Validate the stored name with the domain's `Name.Create`, then compare the canonical value with the stored string using ordinal equality. This applies the same length and whitespace rules as the production materializer.
 
--- Whitespace removed by .NET string.Trim().
-DECLARE @whitespace nvarchar(25) =
-    NCHAR(9) + NCHAR(10) + NCHAR(11) + NCHAR(12) + NCHAR(13) +
-    NCHAR(32) + NCHAR(133) + NCHAR(160) + NCHAR(5760) +
-    NCHAR(8192) + NCHAR(8193) + NCHAR(8194) + NCHAR(8195) + NCHAR(8196) +
-    NCHAR(8197) + NCHAR(8198) + NCHAR(8199) + NCHAR(8200) + NCHAR(8201) +
-    NCHAR(8202) + NCHAR(8232) + NCHAR(8233) + NCHAR(8239) +
-    NCHAR(8287) + NCHAR(12288);
-
-WITH PlaceNames AS (
-    SELECT 'Cities' AS TableName, Id, Name FROM dbo.Cities
-    UNION ALL
-    SELECT 'Provinces', Id, Name FROM dbo.Provinces
-)
-SELECT TableName, Id, 'Invalid or noncanonical Name' AS FailedRule
-FROM PlaceNames
-WHERE Name IS NULL
-   OR DATALENGTH(Name) = 0
-   OR DATALENGTH(Name) > 100 -- Name.MaxLength is 50 UTF-16 code units.
-   OR DATALENGTH(Name) <> DATALENGTH(TRIM(@whitespace FROM Name COLLATE Latin1_General_100_BIN2))
-   OR CHARINDEX(N'  ', Name COLLATE Latin1_General_100_BIN2) > 0;
-```
-
-Coupon validity is checked independently of today's date. A row returned by
-either query can cause an EF query that materializes the affected entity to
-fail. Review reported IDs before rollout. The audit uses only reads and the
-application leaves these rows in place.
+Review the IDs before rollout. Invalid rows can fail EF materialization.
 
 ## Deployment configuration
 
@@ -301,7 +266,7 @@ Eligible checks in the same request share a lookup. Across replicas, a short Red
 
 Committed EF Identity writes to user claims and user-role membership invalidate that user's generation. Committed role claim changes and role deletions invalidate the shared generation. User deletion invalidates the user's generation. Publication checks both generations and the refill lease atomically, so a read started under an invalidated generation cannot republish its result. A cache authorization already decided before invalidation can proceed.
 
-If Redis invalidation fails after SQL commits, the API logs an error and the configured TTL bounds how long a prior grant can remain usable by cacheable actions. At the evaluation setting, that is **at most 30 seconds from the start of the cached read**, hence at most 30 seconds after the commit. This also covers raw SQL, bulk writes that bypass EF tracking, ambient or externally committed transactions, and writers running without the invalidation configuration. For a known out-of-band write, delete the shared generation key on the Redis primary after SQL commits. Deleting the generation changes what subsequent reads and fills can use. For example, with the default instance name, app name and production environment:
+If Redis invalidation fails after SQL commits, the API logs an error and the configured TTL bounds how long a prior grant can remain usable by cacheable actions. At the evaluation setting, that is **at most 30 seconds from the start of the cached read**, hence at most 30 seconds after the commit. This also covers bulk writes that bypass EF tracking, ambient or externally committed transactions, and writers running without the invalidation configuration. For a known out-of-band write, delete the shared generation key on the Redis primary after SQL commits. Deleting the generation changes what subsequent reads and fills can use. For example, with the default instance name, app name and production environment:
 
 ```text
 DEL permissions:v1:{SampleTemplate_|Api|Production}:generation
@@ -311,12 +276,14 @@ Use the namespace prefix values for your deployment. Each component between the 
 
 ### Permission cache verification
 
-`AccountLifecycleTests` exercises both database and token claim modes using disposable SQLite data. The two Redis cases are skipped unless `STEP6_TEST_REDIS_ENDPOINT` points to a disposable Redis instance. Set `STEP6_TEST_REDIS_PASSWORD` if that instance requires a password.
+`AccountLifecycleTests` exercises both database and token claim modes using disposable SQLite data. Database claim mode uses a simulated permission-read failure in place of removing the claims table. The two Redis cases are skipped unless `STEP6_TEST_REDIS_ENDPOINT` points to a disposable Redis instance. Set `STEP6_TEST_REDIS_PASSWORD` if that instance requires a password.
 
-`PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. Point `PERMISSION_TEST_SQL` at a disposable SQL Server using a connection string with database creation and removal rights and `PERMISSION_TEST_REDIS` at a dedicated disposable Redis instance whose default user can modify ACLs. Set `PERMISSION_TEST_REDIS_CONTAINER` to that Redis container's Docker name for the outage test. That test pauses Redis and takes its test database offline. Run the suite in isolation because it reads server-wide Redis command statistics and temporarily changes the default user's ACL.
+`AccountPersistenceTests` and `DiscountCouponPersistenceTests` use databases created and migrated on SQL Server. Set `PERSISTENCE_TEST_SQL` and `COUPON_TEST_SQL` to disposable SQL Server connection strings with database creation and removal rights. The coupon rollback fixture uses an EF-generated outbox foreign key to restrict discount percentages to 0–39 and checks the actual SQL Server constraint error after the coupon insert.
+
+`PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. Point `PERMISSION_TEST_SQL` at a disposable SQL Server using a connection string with database creation and removal rights and `PERMISSION_TEST_REDIS` at a dedicated disposable Redis instance whose default user can modify ACLs. Set `PERMISSION_TEST_REDIS_CONTAINER` to that Redis container's Docker name for the outage test. The test pauses Redis and injects a simulated SQL permission-read failure. Run the suite in isolation because it reads server-wide Redis command statistics and temporarily changes the default user's ACL.
 
 ```powershell
-dotnet test tests/Api.IntegrationTests --filter FullyQualifiedName~PermissionCacheTests --logger 'console;verbosity=detailed'
+dotnet test tests/Api.IntegrationTests -c Release --filter FullyQualifiedName~PermissionCacheTests --logger 'console;verbosity=detailed'
 ```
 
 The test output prints EF permission SQL and other EF SQL separately, hit rate and in-process HTTP timing for 100 checks after warm-up.
