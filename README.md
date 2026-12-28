@@ -329,3 +329,22 @@ Stop API instances that use the old schema, then run `dotnet Api.dll --migrate` 
 Already-issued access JWTs can still authenticate until their original expiration, subject to normal bearer validation and endpoint authorization. This applies after the migration, password change, or revoke when JWT keys and validation settings stay the same. An expired access JWT can accompany a refresh request while the associated refresh session is still valid.
 
 Roll back the schema and application together. The down migration recreates the old columns with empty, expired refresh sessions and discards current digests. Users must sign in again, and the old application will resume storing plaintext refresh tokens. Pre-migration backups can still contain the original plaintext values.
+
+## API V2 and migration from V1
+
+V2 is the default for new requests to `/api/account/…` and `/api/weatherforecast`. Use `/api/v2/…` to pin the V2 contract. Existing clients can keep calling `/api/v1/…` for their current success formats. Swagger opens V2 by default and offers both versioned descriptions.
+
+| Method and route after `/api/v{version}` | V1 success | V2 success |
+| --- | --- | --- |
+| `POST /account/register` | `204` | `200`, result without data |
+| `POST /account/login` | Form request, `200` with token fields at the top level | JSON request, `200` with token fields under `data` |
+| `POST /account/refresh` | `200`, result with token under `data` | `200`, result with token under `data` |
+| `POST /account/revoke/{userid}` | `204` | `200`, result without data |
+| `POST /account/changepassword` | `204` | `200`, result without data |
+| `GET /weatherforecast` | `200`, forecast array at the top level | `200`, forecast array under `data` |
+
+V2 login takes `application/json` with `userName` and `password`. The token fields are `access_token`, `refresh_token`, `token_type` and `expires_in` in both versions. Keep `SiteSettings__LoginUrl` pointed at the compatible form endpoint, which defaults to `/api/v1/account/login`. Swagger's OAuth password flow uses this URL with either API document, and the issued bearer token works with both versions.
+
+A V2 success without data looks like `{"isSuccess":true,"successes":[],"errors":[]}`. When the endpoint returns data, the result also has a `data` property. Continue checking the HTTP status first and read the appropriate payload shape for the requested version.
+
+Application-generated API failures in both versions return JSON with `isSuccess: false`, `successes` and Persian messages in `errors`. Clients that read Problem Details fields such as `title` or `detail` should switch to `errors`. Status codes and protocol headers still determine HTTP behavior. For example, a bearer challenge returns `401` with `WWW-Authenticate`, and an unsupported method returns `405` with `Allow`. Duplicate registration retains `400`. HEAD, `204` and `304` have no body.

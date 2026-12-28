@@ -1,0 +1,266 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Application.Accounts.Dtos;
+using Application.Accounts.Login;
+using Common.Resources.Messages;
+using MediatR;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
+using SharedKernel.Utilities;
+using Xunit;
+using Assert = Xunit.Assert;
+
+namespace Api.IntegrationTests;
+
+public sealed class ApiV2ContractTests
+{
+    [Fact]
+    public async Task Routing_binding_and_auth_errors_preserve_status_and_protocol_headers()
+    {
+        using var factory = new TestingApiFactory("Production");
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddAuthentication(options => options.DefaultAuthenticateScheme = RevokeTestAuthenticationHandler.SchemeName)
+                .AddScheme<AuthenticationSchemeOptions, RevokeTestAuthenticationHandler>(
+                    RevokeTestAuthenticationHandler.SchemeName, _ => { })));
+        using var client = CreateLoopbackClient(host);
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
+        using var missing = await client.GetAsync("/api/v2/account/missing");
+        await ReadEnvelope(missing, HttpStatusCode.NotFound, Errors.RouteNotFound);
+        using var wrongMethod = await client.GetAsync("/api/v2/account/login");
+        await ReadEnvelope(wrongMethod, HttpStatusCode.MethodNotAllowed, Errors.MethodNotAllowed);
+        Assert.Equal("POST", Assert.Single(wrongMethod.Content.Headers.Allow));
+
+        using var broken = new StringContent("{\"userName\":", Encoding.UTF8, "application/json");
+        using var malformed = await client.PostAsync("/api/v2/account/login", broken);
+        await ReadEnvelope(malformed, HttpStatusCode.BadRequest, Errors.InvalidJson);
+        using var text = new StringContent("disposable-marker");
+        using var media = await client.PostAsync("/api/v2/account/login", text);
+        await ReadEnvelope(media, HttpStatusCode.UnsupportedMediaType, Errors.UnsupportedMediaType);
+        using var conflicting = await client.PostAsJsonAsync("/api/v2/account/login?api-version=1", new { });
+        await ReadEnvelope(conflicting, HttpStatusCode.BadRequest, Errors.AmbiguousApiVersion);
+
+        using var challenge = await client.PostAsync("/api/v2/account/changepassword", null);
+        await ReadEnvelope(challenge, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn);
+        var bearer = Assert.Single(challenge.Headers.WwwAuthenticate);
+        Assert.Equal("Bearer", bearer.Scheme);
+        Assert.Null(bearer.Parameter);
+
+        client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Other.Permission");
+        using var forbiddenWeather = await client.GetAsync("/api/v2/weatherforecast");
+        await ReadEnvelope(forbiddenWeather, HttpStatusCode.Forbidden, Errors.AuthorizationFailed);
+        using var forbiddenRevoke = await client.PostAsync($"/api/v2/account/revoke/{Guid.NewGuid()}", null);
+        await ReadEnvelope(forbiddenRevoke, HttpStatusCode.Forbidden, Errors.AuthorizationFailed);
+    }
+
+    [Fact]
+    public async Task Exceptions_are_sanitized_and_non_api_responses_keep_their_own_format()
+    {
+        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        mediator.Setup(m => m.Send(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("disposable-marker"));
+        using var factory = new TestingApiFactory("Production");
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IMediator>();
+            services.AddSingleton(mediator.Object);
+        }));
+        using var client = CreateLoopbackClient(host);
+        using var failed = await client.PostAsJsonAsync("/api/v2/account/login", new { userName = "test", password = "Disposable_1" });
+        await ReadEnvelope(failed, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
+        using var missing = await client.GetAsync("/not-an-api-endpoint");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Empty(await missing.Content.ReadAsByteArrayAsync());
+        using var swagger = await client.GetAsync("/swagger-ui.css");
+        Assert.Equal(HttpStatusCode.OK, swagger.StatusCode);
+        Assert.Equal("text/css", swagger.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Empty_responses_problem_details_and_bodyless_requests_follow_the_same_contract()
+    {
+        using var factory = new TestingApiFactory("Production");
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddControllers().AddApplicationPart(typeof(ContractProbeController).Assembly)));
+        using var client = CreateLoopbackClient(host);
+
+        using var conflict = await client.GetAsync("/api/contract-probe/conflict");
+        await ReadEnvelope(conflict, HttpStatusCode.Conflict, Errors.InvalidRequest);
+        using var limited = await client.GetAsync("/api/contract-probe/status/429");
+        await ReadEnvelope(limited, HttpStatusCode.TooManyRequests, Errors.InvalidRequest);
+        Assert.Equal(TimeSpan.FromSeconds(15), limited.Headers.RetryAfter?.Delta);
+
+        using var head = new HttpRequestMessage(HttpMethod.Head, "/api/contract-probe/conflict");
+        using var headResponse = await client.SendAsync(head);
+        Assert.Equal(HttpStatusCode.Conflict, headResponse.StatusCode);
+        Assert.Empty(await headResponse.Content.ReadAsByteArrayAsync());
+        foreach (var status in new[] { HttpStatusCode.NoContent, HttpStatusCode.NotModified })
+        {
+            using var empty = await client.GetAsync($"/api/contract-probe/status/{(int)status}");
+            Assert.Equal(status, empty.StatusCode);
+            Assert.Empty(await empty.Content.ReadAsByteArrayAsync());
+        }
+    }
+
+    [Theory]
+    [InlineData("v1")]
+    [InlineData("v2")]
+    public async Task OpenApi_matches_the_versioned_success_error_and_oauth_contracts(string version)
+    {
+        using var factory = new TestingApiFactory();
+        using var client = CreateLoopbackClient(factory);
+        using var response = await client.GetAsync($"/swagger/{version}/swagger.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        var paths = root.GetProperty("paths");
+        Assert.Equal(6, paths.EnumerateObject().Count());
+        var account = $"/api/{version}/account";
+        var weather = paths.GetProperty($"/api/{version}/weatherforecast").GetProperty("get");
+        var login = paths.GetProperty(account + "/login").GetProperty("post");
+        var refresh = paths.GetProperty(account + "/refresh").GetProperty("post");
+        var v2 = version == "v2";
+
+        AssertTokenSchema(v2 ? Data(Schema(login, "200")) : Schema(login, "200"));
+        AssertTokenSchema(Data(Schema(refresh, "200")));
+        var weatherSchema = Schema(weather, "200");
+        Assert.Equal("array", (v2 ? Data(weatherSchema) : weatherSchema).GetProperty("type").GetString());
+        foreach (var route in new[] { "/register", "/revoke/{userid}", "/changepassword" })
+        {
+            var operation = paths.GetProperty(account + route).GetProperty("post");
+            if (v2)
+                AssertEnvelopeSchema(Schema(operation, "200"));
+            else
+                Assert.False(operation.GetProperty("responses").GetProperty("204").TryGetProperty("content", out _));
+            AssertEnvelopeSchema(Schema(operation, "400"));
+        }
+        AssertEnvelopeSchema(Schema(login, "400"));
+        AssertEnvelopeSchema(Schema(login, "500"));
+        AssertEnvelopeSchema(Schema(refresh, "415"));
+        AssertEnvelopeSchema(Schema(weather, "401"));
+        AssertEnvelopeSchema(Schema(weather, "403"));
+        Assert.True(weather.GetProperty("responses").GetProperty("401").GetProperty("headers")
+            .TryGetProperty("WWW-Authenticate", out _));
+        if (v2)
+            Assert.True(login.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.Equal("/api/v1/Account/Login", root.GetProperty("components").GetProperty("securitySchemes")
+            .GetProperty("Bearer").GetProperty("flows").GetProperty("password").GetProperty("tokenUrl").GetString());
+
+        JsonElement Schema(JsonElement operation, string status) => Resolve(operation.GetProperty("responses")
+            .GetProperty(status).GetProperty("content").GetProperty("application/json").GetProperty("schema"));
+        JsonElement Data(JsonElement schema)
+        {
+            var properties = schema.GetProperty("properties");
+            AssertKeys(properties, "data", "isSuccess", "successes", "errors");
+            AssertRequiredEnvelopeKeys(schema);
+            return Resolve(properties.GetProperty("data"));
+        }
+        JsonElement Resolve(JsonElement schema) => schema.TryGetProperty("$ref", out var reference)
+            ? root.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1])
+            : schema;
+    }
+
+    internal static async Task<JsonElement> ReadEnvelope(HttpResponseMessage response, HttpStatusCode status,
+        string? error = null, bool hasData = false)
+    {
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadAsStringAsync();
+        foreach (var detail in new[] { "stackTrace", "disposable-marker", "InvalidOperationException", "BytePositionInLine" })
+            Assert.DoesNotContain(detail, body, StringComparison.OrdinalIgnoreCase);
+        using var json = JsonDocument.Parse(body);
+        var root = json.RootElement;
+        AssertKeys(root, hasData ? ["data", "isSuccess", "successes", "errors"] : ["isSuccess", "successes", "errors"]);
+        Assert.Equal(response.IsSuccessStatusCode, root.GetProperty("isSuccess").GetBoolean());
+        var errors = root.GetProperty("errors").EnumerateArray();
+        if (response.IsSuccessStatusCode)
+            Assert.Empty(errors);
+        else
+        {
+            Assert.Empty(root.GetProperty("successes").EnumerateArray());
+            var message = Assert.Single(errors).GetString();
+            Assert.Matches("[\u0600-\u06FF]", message!);
+            Assert.Equal(error?.CleanString(), message);
+        }
+        return hasData ? root.GetProperty("data").Clone() : default;
+    }
+
+    internal static TokenDto ReadToken(JsonElement data)
+    {
+        AssertKeys(data, "access_token", "refresh_token", "token_type", "expires_in");
+        Assert.Equal("Bearer", data.GetProperty("token_type").GetString());
+        var token = data.Deserialize<TokenDto>()!;
+        Assert.False(string.IsNullOrEmpty(token.AccessToken));
+        Assert.False(string.IsNullOrEmpty(token.RefreshToken));
+        Assert.True(token.ExpiresIn > 0);
+        return token;
+    }
+
+    private static void AssertTokenSchema(JsonElement schema) =>
+        AssertKeys(schema.GetProperty("properties"), "access_token", "refresh_token", "token_type", "expires_in");
+
+    private static void AssertEnvelopeSchema(JsonElement schema)
+    {
+        var properties = schema.GetProperty("properties");
+        AssertKeys(properties, "isSuccess", "successes", "errors");
+        Assert.Equal("boolean", properties.GetProperty("isSuccess").GetProperty("type").GetString());
+        Assert.Equal("string", properties.GetProperty("errors").GetProperty("items").GetProperty("type").GetString());
+        Assert.Equal("string", properties.GetProperty("successes").GetProperty("items").GetProperty("type").GetString());
+        AssertRequiredEnvelopeKeys(schema);
+    }
+
+    private static void AssertRequiredEnvelopeKeys(JsonElement schema) =>
+        Assert.Equal(new[] { "errors", "isSuccess", "successes" },
+            schema.GetProperty("required").EnumerateArray().Select(property => property.GetString()).Order());
+
+    private static void AssertKeys(JsonElement element, params string[] keys) =>
+        Assert.Equal(keys.Order(), element.EnumerateObject().Select(property => property.Name).Order());
+
+    internal static HttpClient CreateLoopbackClient(WebApplicationFactory<Program> host)
+    {
+        host.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        var addresses = host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!;
+        return host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri(addresses.Addresses.Single()),
+            AllowAutoRedirect = false
+        });
+    }
+}
+
+[ApiExplorerSettings(IgnoreApi = true)]
+[Route("api/contract-probe")]
+public sealed class ContractProbeController : ControllerBase
+{
+    [HttpGet("conflict")]
+    [HttpHead("conflict")]
+    public IActionResult ConflictProblem() =>
+        Problem("disposable-marker", statusCode: StatusCodes.Status409Conflict);
+
+    [HttpGet("status/{status}")]
+    public IActionResult EmptyStatus(int status) => new EmptyStatusResult(status);
+
+    private sealed class EmptyStatusResult(int status) : IActionResult
+    {
+        public Task ExecuteResultAsync(ActionContext context)
+        {
+            var response = context.HttpContext.Response;
+            response.StatusCode = status;
+            if (status == StatusCodes.Status429TooManyRequests)
+            {
+                response.ContentLength = 0;
+                response.Headers.RetryAfter = "15";
+            }
+            return Task.CompletedTask;
+        }
+    }
+}

@@ -25,6 +25,7 @@ public class CustomExceptionHandlerMiddlewareTests
     public async Task Rethrows_the_original_exception_without_changing_a_started_response(Exception exception)
     {
         var context = new DefaultHttpContext();
+        context.Request.Path = "/api/test";
         context.Features.Set<IHttpResponseFeature>(new StartedResponseFeature());
         using var body = new MemoryStream();
         body.WriteByte(42);

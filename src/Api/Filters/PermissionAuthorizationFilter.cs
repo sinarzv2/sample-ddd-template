@@ -1,9 +1,7 @@
 using Api.Common.Authentication;
 using Application.Abstractions;
-using Common.Resources.Messages;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using SharedKernel.Results;
 
 namespace Api.Filters;
 
@@ -39,9 +37,7 @@ internal sealed class PermissionAuthorizationFilter : IAsyncAuthorizationFilter
             if (isAllowed)
                 continue;
 
-            var result = new FluentResult();
-            result.AddError(Errors.AuthorizationFailed);
-            context.Result = new JsonResult(result) { StatusCode = StatusCodes.Status403Forbidden };
+            context.Result = new ForbidResult();
             return;
         }
     }

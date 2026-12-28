@@ -5,11 +5,11 @@ using Api.Common.Startup;
 using Api.Extensions;
 using Api.Filters;
 using Application;
+using Asp.Versioning;
 using Autofac.Extensions.DependencyInjection;
 using Common.Resources.Messages;
 using Infrastructure.Configuration;
 using Infrastructure;
-using SharedKernel.Results;
 
 if (ProvisioningCommands.IsCommand(args))
     return await ProvisioningCommands.RunAsync(args);
@@ -44,14 +44,16 @@ builder.Services.AddProblemDetails();
 builder.Services.AddControllers(options =>
     {
         options.Filters.AddService<PermissionAuthorizationFilter>();
+        options.Filters.Add<FluentResultAttribute>();
         options.ModelBindingMessageProvider.SetMissingRequestBodyRequiredValueAccessor(() => Errors.RequestBodyRequired);
     })
     .AddJsonOptions(options => options.AllowInputFormatterExceptionMessages = false)
     .ConfigureApiBehaviorOptions(options =>
     {
-        options.InvalidModelStateResponseFactory = ApiFailureResponses.InvalidModelState;
-        foreach (var (status, error) in options.ClientErrorMapping)
-            error.Title = ApiFailureResponses.ForStatusCode(status);
+        var defaultFactory = options.InvalidModelStateResponseFactory;
+        options.InvalidModelStateResponseFactory = context => ApiFailureResponses.IsApi(context.HttpContext)
+            ? ApiFailureResponses.InvalidModelState(context)
+            : defaultFactory(context);
     });
 
 builder.Services.Configure<RequestLocalizationOptions>(options => options
@@ -65,25 +67,21 @@ builder.Services.AddJwtAuthentication(siteSettings.JwtSettings);
 
 builder.Services.AddSwagger(siteSettings);
 
-builder.Services.AddApiVersioning().AddMvc();
+builder.Services.AddApiVersioning(options =>
+{
+    options.DefaultApiVersion = new ApiVersion(2);
+    options.AssumeDefaultVersionWhenUnspecified = true;
+}).AddMvc();
 // Install after versioning registers its writers and before the default writers can handle a response.
 builder.Services.Insert(0, ServiceDescriptor.Singleton<IProblemDetailsWriter, ApiVersionProblemDetailsWriter>());
 
 var app = builder.Build();
 
 app.UseRequestLocalization();
+app.UseWhen(ApiFailureResponses.IsApi, api => api.UseMiddleware<ApiErrorStatusMiddleware>());
 app.UseCustomExceptionHandler();
 
 app.UseHttpsRedirection();
-
-app.UseWhen(context => context.Request.Path.StartsWithSegments("/api"), api => api.UseStatusCodePages(
-    async status =>
-    {
-        var response = status.HttpContext.Response;
-        var result = new FluentResult();
-        result.AddError(ApiFailureResponses.ForStatusCode(response.StatusCode));
-        await response.WriteAsJsonAsync(result);
-    }));
 
 app.UseRouting();
 

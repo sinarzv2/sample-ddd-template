@@ -53,9 +53,7 @@ public sealed class ProductionFailureMessageTests
 
         using var plainText = new StringContent(Input);
         using var unsupportedMedia = await client.PostAsync(Route + "/Refresh", plainText);
-        Assert.Equal(HttpStatusCode.UnsupportedMediaType, unsupportedMedia.StatusCode);
-        using var mediaProblem = await ReadSafeJson(unsupportedMedia);
-        Assert.Equal(Errors.UnsupportedMediaType, mediaProblem.RootElement.GetProperty("title").GetString());
+        await AssertErrors(unsupportedMedia, HttpStatusCode.UnsupportedMediaType, Errors.UnsupportedMediaType);
 
         using var emptyJson = new StringContent("", Encoding.UTF8, "application/json");
         using var missingBody = await client.PostAsync(Route + "/Refresh", emptyJson);
@@ -92,19 +90,17 @@ public sealed class ProductionFailureMessageTests
 
         client.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
         using var conflicting = await client.PostAsJsonAsync(Route + "/Refresh?api-version=999&marker=" + Input, new { });
-        Assert.Equal(HttpStatusCode.BadRequest, conflicting.StatusCode);
-        Assert.Equal("application/problem+json", conflicting.Content.Headers.ContentType?.MediaType);
-        using var json = await ReadSafeJson(conflicting);
-        Assert.Equal(Errors.AmbiguousApiVersion, json.RootElement.GetProperty("title").GetString());
-        Assert.Equal(Errors.AmbiguousApiVersion, json.RootElement.GetProperty("detail").GetString());
-        Assert.False(json.RootElement.TryGetProperty("instance", out _));
+        await AssertErrors(conflicting, HttpStatusCode.BadRequest, Errors.AmbiguousApiVersion);
     }
 
     [Theory]
-    [InlineData("fa-IR")]
-    [InlineData("en-US")]
-    public async Task Identity_and_application_failures_have_exact_resource_messages(string culture)
+    [InlineData("fa-IR", false)]
+    [InlineData("en-US", false)]
+    [InlineData("fa-IR", true)]
+    [InlineData("en-US", true)]
+    public async Task Identity_and_application_failures_have_exact_resource_messages(string culture, bool v2)
     {
+        var route = v2 ? "/api/v2/account" : Route;
         using var factory = new TestingApiFactory("Production", new Dictionary<string, string?>
         {
             ["SiteSettings:IdentitySettings:RequireUniqueEmail"] = "true",
@@ -129,43 +125,48 @@ public sealed class ProductionFailureMessageTests
         }
 
         using var client = CreateClient(host, culture);
-        using var created = await client.PostAsJsonAsync(Route + "/Register", Registration(Input, Email));
-        Assert.Equal(HttpStatusCode.NoContent, created.StatusCode);
+        using var created = await client.PostAsJsonAsync(route + "/Register", Registration(Input, Email));
+        if (v2)
+            await ApiV2ContractTests.ReadEnvelope(created, HttpStatusCode.OK);
+        else
+            Assert.Equal(HttpStatusCode.NoContent, created.StatusCode);
 
-        using var duplicateName = await client.PostAsJsonAsync(Route + "/Register", Registration(Input, "other@example.test"));
+        using var duplicateName = await client.PostAsJsonAsync(route + "/Register", Registration(Input, "other@example.test"));
         await AssertErrors(duplicateName, HttpStatusCode.BadRequest, Errors.DuplicateUsername);
 
-        using var duplicateEmail = await client.PostAsJsonAsync(Route + "/Register", Registration("other-user", Email));
+        using var duplicateEmail = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", Email));
         await AssertErrors(duplicateEmail, HttpStatusCode.BadRequest, Errors.DuplicateEmail);
 
-        using var identityDuplicate = await client.PostAsJsonAsync(Route + "/Register", Registration("identity-duplicate", "other@example.test"));
+        using var identityDuplicate = await client.PostAsJsonAsync(route + "/Register", Registration("identity-duplicate", "other@example.test"));
         await AssertErrors(identityDuplicate, HttpStatusCode.BadRequest, Errors.DuplicateUsername);
 
-        using var unknown = await client.PostAsJsonAsync(Route + "/Register", Registration("identity-unknown", "other@example.test"));
+        using var unknown = await client.PostAsJsonAsync(route + "/Register", Registration("identity-unknown", "other@example.test"));
         await AssertErrors(unknown, HttpStatusCode.BadRequest, Errors.IdentityOperationFailed);
 
-        using var shortPassword = await client.PostAsJsonAsync(Route + "/Register", Registration("other-user", "other@example.test", "abc1"));
+        using var shortPassword = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", "other@example.test", "abc1"));
         await AssertErrors(shortPassword, HttpStatusCode.BadRequest,
             string.Format(Validations.MinLength, DataDictionary.Password, Domain.Aggregates.Identity.ValueObjects.Password.MinLength));
 
-        using var invalidGender = await client.PostAsJsonAsync(Route + "/Register", Registration("other-user", "other@example.test", gender: 789123));
+        using var invalidGender = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", "other@example.test", gender: 789123));
         await AssertErrors(invalidGender, HttpStatusCode.BadRequest, string.Format(Validations.InvalidCode, DataDictionary.Gender));
 
-        using var credentials = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
-        using var login = await client.PostAsync(Route + "/Login", credentials);
+        using HttpContent credentials = v2
+            ? JsonContent.Create(new { userName = Input, password = Password })
+            : new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
+        using var login = await client.PostAsync(route + "/Login", credentials);
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         using var token = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            token.RootElement.GetProperty("access_token").GetString());
+            (v2 ? token.RootElement.GetProperty("data") : token.RootElement).GetProperty("access_token").GetString());
 
         const string newPassword = "Disposable2";
-        using var invalidNew = await client.PostAsJsonAsync(Route + "/ChangePassword", new
+        using var invalidNew = await client.PostAsJsonAsync(route + "/ChangePassword", new
         {
             currentPassword = Password, newPassword, confirmNewPassword = newPassword
         });
         await AssertErrors(invalidNew, HttpStatusCode.BadRequest, Errors.InvalidIdentityPassword);
 
-        using var invalidCurrent = await client.PostAsJsonAsync(Route + "/ChangePassword", new
+        using var invalidCurrent = await client.PostAsJsonAsync(route + "/ChangePassword", new
         {
             currentPassword = Input, newPassword, confirmNewPassword = newPassword
         });

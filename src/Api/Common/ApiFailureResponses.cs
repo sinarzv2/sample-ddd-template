@@ -37,14 +37,36 @@ internal static class ApiFailureResponses
         if (result.IsSuccess)
             result.AddError(Errors.InvalidRequest);
 
-        return new JsonResult(result) { StatusCode = StatusCodes.Status400BadRequest };
+        return Json(StatusCodes.Status400BadRequest, result);
     }
 
     private static JsonResult BadRequest(string message)
+        => Json(StatusCodes.Status400BadRequest, Create(message));
+
+    public static bool IsApi(HttpContext context) => context.Request.Path.StartsWithSegments("/api");
+
+    public static bool CanWriteBody(HttpContext context) =>
+        !context.Response.HasStarted &&
+        !HttpMethods.IsHead(context.Request.Method) &&
+        context.Response.StatusCode is not (StatusCodes.Status204NoContent or StatusCodes.Status304NotModified);
+
+    public static FluentResult Create(string message)
     {
         var result = new FluentResult();
         result.AddError(message);
-        return new JsonResult(result) { StatusCode = StatusCodes.Status400BadRequest };
+        return result;
+    }
+
+    public static JsonResult Json(int status, FluentResult result) =>
+        new(result) { StatusCode = status, ContentType = "application/json" };
+
+    public static Task WriteAsync(HttpContext context, FluentResult result)
+    {
+        if (!CanWriteBody(context))
+            return Task.CompletedTask;
+
+        context.Response.ContentLength = null;
+        return context.Response.WriteAsJsonAsync(result, cancellationToken: context.RequestAborted);
     }
 
     public static string ForStatusCode(int statusCode) => statusCode switch

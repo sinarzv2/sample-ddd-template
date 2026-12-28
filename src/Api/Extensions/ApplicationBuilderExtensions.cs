@@ -18,8 +18,8 @@ public static class ApplicationBuilderExtensions
         });
         app.UseSwaggerUI(options =>
         {
-            options.SwaggerEndpoint("/swagger/v1/swagger.json", "Doc-v1");
             options.SwaggerEndpoint("/swagger/v2/swagger.json", "Doc-v2");
+            options.SwaggerEndpoint("/swagger/v1/swagger.json", "Doc-v1");
             options.DocExpansion(DocExpansion.None);
             options.RoutePrefix = "";
         });

@@ -1,9 +1,7 @@
 ﻿using Api.Common.Authentication;
 using Api.Common.Swagger;
 using Application.Abstractions;
-using SharedKernel.Results;
 using Infrastructure.Configuration;
-using Common.Resources.Messages;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -58,39 +56,19 @@ public static class ServiceCollectionExtensions
             options.IncludeErrorDetails = false;
             options.SaveToken = true;
             options.TokenValidationParameters = validationParameters;
-            // Invalid bearer credentials leave public endpoints available to anonymous callers.
-            options.Events = new JwtBearerEvents
-            {
-                OnChallenge = context =>
-                {
-                    context.HandleResponse();
-                    if (context.Response.HasStarted)
-                        return Task.CompletedTask;
-
-                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                    context.Response.Headers.WWWAuthenticate = JwtBearerDefaults.AuthenticationScheme;
-                    var apiResult = new FluentResult();
-                    apiResult.AddError(Errors.YouAreNotLoggedIn);
-                    return context.Response.WriteAsJsonAsync(apiResult);
-                },
-                OnForbidden = context =>
-                {
-                    if (context.Response.HasStarted)
-                        return Task.CompletedTask;
-
-                    var apiResult = new FluentResult();
-                    apiResult.AddError(Errors.AuthorizationFailed);
-                    return context.Response.WriteAsJsonAsync(apiResult);
-                }
-            };
         });
     }
     public static void AddSwagger(this IServiceCollection services, SiteSettings siteSettings)
     {
         services.AddSwaggerGen(options =>
         {
-            options.SwaggerDoc("v1", new OpenApiInfo() { Version = "v1", Title = " Version1" });
-            options.SwaggerDoc("v2", new OpenApiInfo() { Version = "v2", Title = " Version2" });
+            options.SwaggerDoc("v1", new OpenApiInfo { Version = "v1", Title = "Version 1" });
+            options.SwaggerDoc("v2", new OpenApiInfo
+            {
+                Version = "v2",
+                Title = "Version 2",
+                Description = "V2 is the default for unversioned /api routes. The documented /api/v2 routes pin the contract. Swagger OAuth uses the V1 form login."
+            });
 
             options.IgnoreObsoleteActions();
             options.IgnoreObsoleteProperties();
@@ -120,13 +98,18 @@ public static class ServiceCollectionExtensions
 
 
             options.OperationFilter<RemoveVersionParameters>();
+            options.OperationFilter<ApiErrorResponses>();
+            options.SchemaFilter<FluentResultSchema>();
 
             options.DocumentFilter<SetVersionInPaths>();
 
 
             options.DocInclusionPredicate((docName, apiDesc) =>
             {
-                if (!apiDesc.TryGetMethodInfo(out MethodInfo methodInfo)) return false;
+                // Publish canonical versioned URLs. The default-version aliases use the same operations.
+                if (apiDesc.RelativePath?.StartsWith("api/v{version}", StringComparison.OrdinalIgnoreCase) != true ||
+                    !apiDesc.TryGetMethodInfo(out MethodInfo methodInfo))
+                    return false;
 
                 var versions = methodInfo?.DeclaringType?
                     .GetCustomAttributes<ApiVersionAttribute>(true)

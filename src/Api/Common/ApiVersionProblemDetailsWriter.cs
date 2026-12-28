@@ -1,26 +1,18 @@
 using Asp.Versioning;
 using Common.Resources.Messages;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Common;
 
 internal sealed class ApiVersionProblemDetailsWriter : IProblemDetailsWriter
 {
-    public bool CanWrite(ProblemDetailsContext context) => MessageFor(context.ProblemDetails.Type) is not null;
+    public bool CanWrite(ProblemDetailsContext context) =>
+        ApiFailureResponses.IsApi(context.HttpContext) && context.HttpContext.Response.StatusCode >= 400;
 
     public ValueTask WriteAsync(ProblemDetailsContext context)
     {
-        var message = MessageFor(context.ProblemDetails.Type) ?? Errors.InvalidRequest;
-        var problem = new ProblemDetails
-        {
-            Type = context.ProblemDetails.Type,
-            Status = context.HttpContext.Response.StatusCode,
-            Title = message,
-            Detail = message
-        };
-
-        return new ValueTask(context.HttpContext.Response.WriteAsJsonAsync(problem, options: null,
-            contentType: "application/problem+json", cancellationToken: context.HttpContext.RequestAborted));
+        var http = context.HttpContext;
+        var message = MessageFor(context.ProblemDetails.Type) ?? ApiFailureResponses.ForStatusCode(http.Response.StatusCode);
+        return new ValueTask(ApiFailureResponses.WriteAsync(http, ApiFailureResponses.Create(message)));
     }
 
     private static string? MessageFor(string? type) => type switch

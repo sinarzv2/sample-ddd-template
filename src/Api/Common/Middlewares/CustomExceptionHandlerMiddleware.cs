@@ -39,12 +39,10 @@ public class CustomExceptionHandlerMiddleware
         {
             await _next(context);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (ApiFailureResponses.IsApi(context) && !context.Response.HasStarted)
         {
-            if (context.Response.HasStarted)
-                throw;
-
-            context.Response.Clear();
+            context.Response.ContentLength = null;
+            context.Response.ContentType = null;
             if (exception is not MultipleMessageException)
                 _logger.LogError(exception, "An exception occurred while processing the request.");
 
@@ -66,7 +64,7 @@ public class CustomExceptionHandlerMiddleware
                 result.AddError(Errors.UnexpectedError);
             }
 
-            await context.Response.WriteAsJsonAsync(result);
+            await ApiFailureResponses.WriteAsync(context, result);
         }
     }
 }
