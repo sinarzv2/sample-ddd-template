@@ -38,6 +38,7 @@ public sealed class PersianResourceTests
     }
 
     [Theory]
+    [InlineData("")]
     [InlineData("fa-IR")]
     [InlineData("en-US")]
     public void Resources_match_their_typed_keys_and_placeholder_contracts(string cultureName)
@@ -46,7 +47,8 @@ public sealed class PersianResourceTests
         foreach (var (type, manager) in new[]
         {
             (typeof(DataDictionary), DataDictionary.ResourceManager), (typeof(Errors), Errors.ResourceManager),
-            (typeof(Validations), Validations.ResourceManager), (typeof(Successes), Successes.ResourceManager)
+            (typeof(Validations), Validations.ResourceManager), (typeof(Successes), Successes.ResourceManager),
+            (typeof(Diagnostics), Diagnostics.ResourceManager)
         })
         {
             var keys = type.GetProperties(BindingFlags.Public | BindingFlags.Static)
@@ -59,7 +61,11 @@ public sealed class PersianResourceTests
             {
                 var value = manager.GetString(key, culture);
                 Assert.False(string.IsNullOrWhiteSpace(value), $"{type.Name}.{key} is missing for {cultureName}.");
-                Assert.Matches("[آ-ی]", value);
+                // The three pre-existing registration diagnostics have English translations.
+                if (!cultureName.StartsWith("en", StringComparison.Ordinal) || key is not
+                    (nameof(Diagnostics.ServiceRequiresClosedType) or nameof(Diagnostics.ServiceRequiresMatchingInterface)
+                    or nameof(Diagnostics.ServiceRequiresSingleMarker)))
+                    Assert.Matches("[آ-ی]", value);
                 var arity = (type.Name, key) switch
                 {
                     (nameof(Validations), nameof(Validations.Range)) => 3,
@@ -70,6 +76,12 @@ public sealed class PersianResourceTests
                     (nameof(Validations), not nameof(Validations.ConfirmPassword)) => 1,
                     (nameof(Successes), nameof(Successes.SuccessCreate) or nameof(Successes.SuccessDelete) or
                         nameof(Successes.SuccessUpdate)) => 1,
+                    (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresMatchingInterface)) => 2,
+                    (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresClosedType) or
+                        nameof(Diagnostics.ServiceRequiresSingleMarker) or nameof(Diagnostics.SqlServerConfigurationInvalid) or
+                        nameof(Diagnostics.ConfigurationSectionInvalid) or nameof(Diagnostics.BootstrapSettingsRequired) or
+                        nameof(Diagnostics.BootstrapRoleCreationFailed) or nameof(Diagnostics.StoredNameInvalid) or
+                        nameof(Diagnostics.StoredDiscountCouponDateHasTime) or nameof(Diagnostics.ArgumentEmptyWithDetail)) => 1,
                     _ => 0
                 };
                 Assert.Equal(arity, CompositeFormat.Parse(value).MinimumArgumentCount);
@@ -93,7 +105,7 @@ public sealed class PersianResourceTests
     }
 
     [Fact]
-    public void Public_failure_messages_are_resource_backed()
+    public void Project_failure_messages_are_resource_backed()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "sample-ddd-template.sln")))
@@ -101,8 +113,14 @@ public sealed class PersianResourceTests
         Assert.NotNull(root);
         var sources = Path.Combine(root.FullName, "src");
 
-        // Check public message sinks. ILogger/Serilog templates, operational exceptions, CLI diagnostics
-        // and schema migrations are internal diagnostics. The HTTP boundary is tested independently.
+        // Check literals at known message sinks. ArgumentNullException's first argument is a parameter name.
+        // Structured logs and generated files are outside this source check.
+        const string literal = """[$@]*["]""";
+        const string messageStart = """\s*(?:(?:message|detail|title):\s*)?(?:string\.Format\s*\(\s*(?:CultureInfo\.\w+\s*,\s*)?)?""";
+        const string exceptionMessageSink = """\bnew\s+(?:[\w.]+\.)?(?!ArgumentNullException\b)\w*Exception\s*\(""";
+        const string argumentNullMessageSink = """\bnew\s+(?:[\w.]+\.)?ArgumentNullException\s*\(\s*(?:[^,;]+,|message:)""";
+        const string publicMessageSink = """\b(?:AddErrors?|WithResourceMessage|WithName|BadRequest|Problem|Forbid|Unauthorized)\s*\(""";
+        const string operationalMessageSink = """\b(?:(?:Console\.Error\.Write(?:Line)?|DataInitializationException\.ForOperator)\s*\(|(?:StartupSettings\.)?InvalidSettings\s*\(\s*\[)""";
         var violations = new List<string>();
         foreach (var file in Directory.EnumerateFiles(sources, "*.cs", SearchOption.AllDirectories))
         {
@@ -112,8 +130,13 @@ public sealed class PersianResourceTests
                 continue;
 
             var source = File.ReadAllText(file);
-            var literalAtPublicSink = Regex.IsMatch(source,
-                """\b(?:AddErrors?|WithResourceMessage|WithName|BadRequest|Problem|Forbid|Unauthorized)\s*\(\s*(?:(?:detail|title):\s*)?[$@]*["]""");
+            var literalAtMessageSink = Regex.IsMatch(source,
+                $"(?:{publicMessageSink}|{exceptionMessageSink}|{argumentNullMessageSink}|{operationalMessageSink}){messageStart}{literal}");
+            var literalOptionFailure = path == "Api/Common/Startup/StartupSettings.cs" &&
+                Regex.IsMatch(source, $@"\berrors\.Add\s*\({messageStart}{literal}");
+            var literalValidationAttribute = Regex.IsMatch(source, $@"\bErrorMessage\s*=\s*{literal}");
+            var rawCliException = Regex.IsMatch(source,
+                """\bConsole\.Error\.Write(?:Line)?\s*\(\s*\w+\s*\.\s*(?:Message|ToString|GetType)\b""");
             var directFluentValidationMessage = path != "Application/Common/ResourceValidationMessage.cs" &&
                 Regex.IsMatch(source, @"\.WithMessage\s*\(");
             var unapprovedValidationResource = Regex.Matches(source, @"\.WithResourceMessage\s*\(\s*([^\s();,]+)")
@@ -121,7 +144,8 @@ public sealed class PersianResourceTests
                     @"^(?:ConstantValidation|Errors|Validations)\.\w+$"));
             var rawIdentityDescription = path == "Infrastructure/Identity/IdentityAccounts.cs" &&
                 Regex.IsMatch(source, @"\.Description\b");
-            if (literalAtPublicSink || directFluentValidationMessage || unapprovedValidationResource || rawIdentityDescription)
+            if (literalAtMessageSink || literalOptionFailure || literalValidationAttribute || rawCliException ||
+                directFluentValidationMessage || unapprovedValidationResource || rawIdentityDescription)
                 violations.Add(path);
         }
 

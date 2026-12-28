@@ -47,7 +47,7 @@ public class LastName : ValueObject
     internal static LastName Rehydrate(string? lastName)
     {
         if (string.IsNullOrWhiteSpace(lastName) || lastName.Length > MaxLength)
-            throw new ArgumentException("The last name is invalid.", nameof(lastName));
+            throw new ArgumentException(Diagnostics.LastNameInvalid, nameof(lastName));
 
         return new LastName(lastName);
     }

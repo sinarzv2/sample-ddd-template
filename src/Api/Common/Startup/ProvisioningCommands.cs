@@ -1,9 +1,12 @@
 using System.Data;
 using System.Globalization;
+using System.Text;
 using Api.Extensions;
 using Application;
+using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Infrastructure;
+using Infrastructure.Configuration;
 using Infrastructure.Persistence;
 using Infrastructure.Seeding;
 using Microsoft.EntityFrameworkCore;
@@ -22,9 +25,10 @@ internal static class ProvisioningCommands
 
     public static async Task<int> RunAsync(string[] args)
     {
+        Console.OutputEncoding = Encoding.UTF8;
         if (args.Length != 1)
         {
-            Console.Error.WriteLine("Use one provisioning command without additional arguments. Supply configuration through the environment or Development User Secrets.");
+            Console.Error.WriteLine(Diagnostics.ProvisioningArgumentsInvalid);
             return 1;
         }
 
@@ -34,14 +38,29 @@ internal static class ProvisioningCommands
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
 
-            var identity = StartupSettings.ReadProvisioning(builder.Configuration, command != Migrate);
-            var admin = command == BootstrapAdmin ? ReadAdmin(builder.Configuration) : null;
+            IdentitySettings? identity;
+            (User User, string Password)? admin;
+            (PermissionCacheSettings Cache, RedisSettings? Redis)? permission = null;
+            try
+            {
+                identity = StartupSettings.ReadProvisioning(builder.Configuration, command != Migrate);
+                admin = command == BootstrapAdmin ? ReadAdmin(builder.Configuration) : null;
+                if (identity is not null)
+                    permission = StartupSettings.ReadPermissionCache(builder.Configuration, redis: null);
+            }
+            catch (OptionsValidationException exception)
+            {
+                foreach (var failure in exception.Failures)
+                    Console.Error.WriteLine(failure);
+                return 1;
+            }
+
             builder.Services.AddInfrastructurePersistence(builder.Configuration.GetConnectionString("SqlServer"));
             builder.Services.AddApiCurrentUser();
             builder.Services.AddApplicationDomainEvents();
             if (identity is not null)
             {
-                var (permissionCache, permissionRedis) = StartupSettings.ReadPermissionCache(builder.Configuration, redis: null);
+                var (permissionCache, permissionRedis) = permission!.Value;
                 builder.Services.AddInfrastructurePermissionCache(permissionCache, permissionRedis, builder.Environment);
                 builder.Services.AddInfrastructureIdentity(identity);
                 builder.Services.AddInfrastructureSeeding();
@@ -61,7 +80,10 @@ internal static class ProvisioningCommands
             }
 
             if ((await database.GetPendingMigrationsAsync()).Any())
-                throw new DataInitializationException("Apply database migrations with --migrate before running bootstrap.");
+            {
+                Console.Error.WriteLine(Diagnostics.ProvisioningMigrationsRequired);
+                return 1;
+            }
 
             await context.ExecuteInTransactionAsync(async () =>
             {
@@ -74,19 +96,14 @@ internal static class ProvisioningCommands
             Console.WriteLine(admin is null ? "Required roles are present." : "Required roles and the requested admin are present.");
             return 0;
         }
-        catch (OptionsValidationException exception)
+        catch (DataInitializationException exception) when (exception.OperatorMessage is { } message)
         {
-            foreach (var failure in exception.Failures)
-                Console.Error.WriteLine(failure);
+            Console.Error.WriteLine(message);
         }
-        catch (DataInitializationException exception)
-        {
-            Console.Error.WriteLine(exception.Message);
-        }
-        catch (Exception exception)
+        catch (Exception)
         {
             // Database and configuration exceptions can contain supplied values.
-            Console.Error.WriteLine($"Provisioning failed ({exception.GetType().Name}). Check the database target, connectivity and permissions.");
+            Console.Error.WriteLine(Diagnostics.ProvisioningFailed);
         }
 
         return 1;
@@ -98,14 +115,14 @@ internal static class ProvisioningCommands
         var fields = new[] { "Username", "Password", "Email", "PhoneNumber", "Gender", "FirstName", "LastName", "BirthDate" };
         var missing = fields.Where(field => string.IsNullOrWhiteSpace(section[field])).ToArray();
         if (missing.Length != 0)
-            throw new DataInitializationException("Missing required settings: " +
-                string.Join(", ", missing.Select(field => $"BootstrapAdmin:{field}")) + ".");
+            throw StartupSettings.InvalidSettings([string.Format(CultureInfo.CurrentCulture,
+                Diagnostics.BootstrapSettingsRequired, string.Join(", ", missing.Select(field => $"BootstrapAdmin:{field}")))]);
 
         if (!int.TryParse(section["Gender"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var gender) ||
             gender is not (0 or 1))
-            throw new DataInitializationException("BootstrapAdmin:Gender must be 0 or 1.");
+            throw StartupSettings.InvalidSettings([Diagnostics.BootstrapGenderInvalid]);
         if (!DateTime.TryParseExact(section["BirthDate"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var birthDate))
-            throw new DataInitializationException("BootstrapAdmin:BirthDate must use the yyyy-MM-dd format.");
+            throw StartupSettings.InvalidSettings([Diagnostics.BootstrapBirthDateInvalid]);
 
         var password = section["Password"]!;
         var candidate = UserDataInitializer.CreateCandidate(section["Username"], password, section["Email"],

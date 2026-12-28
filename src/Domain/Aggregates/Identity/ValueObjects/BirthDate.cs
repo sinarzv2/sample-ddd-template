@@ -43,7 +43,7 @@ public class BirthDate : Date
     public static BirthDate Rehydrate(DateTime value)
     {
         if (value.Date == DateTime.MinValue)
-            throw new ArgumentException("A birth date is required.", nameof(value));
+            throw new ArgumentException(Diagnostics.BirthDateRequired, nameof(value));
 
         return new BirthDate(value);
     }

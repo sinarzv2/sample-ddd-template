@@ -6,10 +6,10 @@ namespace Application.Accounts.Refresh;
 
 public class RefreshTokenRequestDto
 {
-    [Required(ErrorMessageResourceType = typeof(Validations), ErrorMessageResourceName = "Required")]
+    [Required(ErrorMessageResourceType = typeof(Validations), ErrorMessageResourceName = nameof(Validations.Required))]
     [Display(ResourceType = typeof(DataDictionary), Name = "AccessToken")]
     public string AccessToken { get; set; }
-    [Required(ErrorMessageResourceType = typeof(Validations), ErrorMessageResourceName = "Required")]
+    [Required(ErrorMessageResourceType = typeof(Validations), ErrorMessageResourceName = nameof(Validations.Required))]
     [Display(ResourceType = typeof(DataDictionary), Name = "RefreshToken")]
     public string RefreshToken { get; set; }
 }

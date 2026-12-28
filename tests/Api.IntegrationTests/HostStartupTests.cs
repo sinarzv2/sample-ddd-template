@@ -19,6 +19,7 @@ using Domain.Aggregates.Identity;
 using Domain.Aggregates.DiscountCoupons;
 using Domain.SharedKernel.ValueObjects;
 using FluentValidation;
+using Common.Resources.Messages;
 using Infrastructure.Core;
 using Infrastructure.Registration;
 using Infrastructure.Seeding;
@@ -102,10 +103,35 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         });
 
         var error = Assert.Throws<OptionsValidationException>(() => _ = production.Services);
+        Assert.Equal(new[]
+        {
+            string.Format(Diagnostics.SqlServerConfigurationInvalid, "ConnectionStrings:SqlServer"),
+            Diagnostics.JwtSigningKeyInvalid,
+            Diagnostics.JwtEncryptionKeyInvalid
+        }, error.Failures);
         Assert.Contains("ConnectionStrings:SqlServer", error.Message);
         Assert.Contains("SiteSettings:JwtSettings:SecretKey", error.Message);
         Assert.Contains("SiteSettings:JwtSettings:EncryptKey", error.Message);
         Assert.DoesNotContain(invalidKey, error.ToString());
+    }
+
+    [Fact]
+    public void Invalid_option_types_report_the_section_without_binder_details()
+    {
+        const string invalidValue = "private-invalid-option-value";
+        using var production = new TestingApiFactory("Production", new Dictionary<string, string?>
+        {
+            ["SiteSettings:IdentitySettings:PasswordRequiredLength"] = invalidValue
+        });
+
+        var error = Assert.Throws<OptionsValidationException>(() => _ = production.Services);
+        Assert.Equal(new[]
+        {
+            string.Format(Diagnostics.ConfigurationSectionInvalid, "SiteSettings:IdentitySettings"),
+            Diagnostics.IdentityPasswordLengthInvalid
+        }, error.Failures);
+        Assert.Null(error.InnerException);
+        Assert.DoesNotContain(invalidValue, error.ToString());
     }
 
     [Fact]

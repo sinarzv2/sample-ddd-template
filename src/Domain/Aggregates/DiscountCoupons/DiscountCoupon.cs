@@ -65,7 +65,7 @@ public class DiscountCoupon : AggregateRoot
     private DiscountCoupon(DiscountPercent discountPercent, ValidDateFrom validDateFrom, ValidDateTo validDateTo)
     {
         if (!HasOrderedDates(validDateFrom, validDateTo))
-            throw new InvalidOperationException("DiscountCoupon.ValidDateTo must be on or after ValidDateFrom.");
+            throw new InvalidOperationException(Diagnostics.DiscountCouponDatesOutOfOrder);
 
         ValidDateTo = validDateTo;
         ValidDateFrom = validDateFrom;

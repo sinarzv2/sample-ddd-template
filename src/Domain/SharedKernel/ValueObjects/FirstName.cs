@@ -49,7 +49,7 @@ public class FirstName : ValueObject
     internal static FirstName Rehydrate(string? firstName)
     {
         if (string.IsNullOrWhiteSpace(firstName) || firstName.Length > MaxLength)
-            throw new ArgumentException("The first name is invalid.", nameof(firstName));
+            throw new ArgumentException(Diagnostics.FirstNameInvalid, nameof(firstName));
 
         return new FirstName(firstName);
     }

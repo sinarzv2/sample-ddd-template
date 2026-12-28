@@ -1,4 +1,5 @@
-﻿using SharedKernel.Results;
+﻿using Common.Resources.Messages;
+using SharedKernel.Results;
 using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SeedWork;
@@ -64,14 +65,14 @@ public sealed class User : IAggregateRoot
         FullName fullName, BirthDate birthDate, bool isActive, RefreshToken? refreshToken)
     {
         if (id == Guid.Empty)
-            throw new ArgumentException("A persistent user ID is required.", nameof(id));
+            throw new ArgumentException(Diagnostics.PersistentUserIdRequired, nameof(id));
         if (string.IsNullOrWhiteSpace(userName) || userName.Length > Username.MaxLength)
-            throw new ArgumentException("The username is invalid.", nameof(userName));
+            throw new ArgumentException(Diagnostics.StoredUsernameInvalid, nameof(userName));
         if (fullName?.Gender is null || string.IsNullOrWhiteSpace(fullName.FirstName.Value) ||
             string.IsNullOrWhiteSpace(fullName.LastName.Value))
-            throw new ArgumentException("The full name is invalid.", nameof(fullName));
+            throw new ArgumentException(Diagnostics.StoredFullNameInvalid, nameof(fullName));
         if (birthDate?.Value is null)
-            throw new ArgumentException("A birth date is required.", nameof(birthDate));
+            throw new ArgumentException(Diagnostics.BirthDateRequired, nameof(birthDate));
 
         return new User(id, userName, email, phoneNumber, fullName, birthDate, isActive, refreshToken);
     }

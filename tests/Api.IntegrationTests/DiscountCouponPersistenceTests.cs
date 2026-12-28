@@ -318,7 +318,7 @@ public sealed class DiscountCouponPersistenceTests
 
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => repository.FindByIdAsync(id, CancellationToken.None));
-            Assert.Equal("Stored DiscountCoupon.DiscountPercent is outside the allowed range.", failure.Message);
+            Assert.Equal(Diagnostics.StoredDiscountPercentInvalid, failure.Message);
 
             var query = new GetDiscountCouponSummaryQuery(id);
             var summaryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() => sender.Send(query));
@@ -358,7 +358,7 @@ public sealed class DiscountCouponPersistenceTests
         storage.Add(new CouponRow(id, 25, from, to));
         await storage.SaveChangesAsync();
 
-        const string message = "DiscountCoupon.ValidDateTo must be on or after ValidDateFrom.";
+        var message = Diagnostics.DiscountCouponDatesOutOfOrder;
         var untrackedFailure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => db.DiscountCoupons.AsNoTracking().SingleAsync(coupon => coupon.Id == id));
         Assert.Equal(message, untrackedFailure.Message);
@@ -394,7 +394,7 @@ public sealed class DiscountCouponPersistenceTests
 
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => db.DiscountCoupons.AsNoTracking().SingleAsync(coupon => coupon.Id == id));
-            Assert.Equal($"Stored DiscountCoupon.{field} must be a date without a time component.", failure.Message);
+            Assert.Equal(string.Format(Diagnostics.StoredDiscountCouponDateHasTime, field), failure.Message);
 
             var sender = scope.ServiceProvider.GetRequiredService<ISender>();
             var summaryFailure = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -426,10 +426,10 @@ public sealed class DiscountCouponPersistenceTests
 
             var cityFailure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => db.Cities.SingleAsync(city => city.Id == invalidId));
-            Assert.Equal("Stored City.Name is invalid or is not in canonical form.", cityFailure.Message);
+            Assert.Equal(string.Format(Diagnostics.StoredNameInvalid, "City.Name"), cityFailure.Message);
             var provinceFailure = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => db.Provinces.SingleAsync(province => province.Id == invalidId));
-            Assert.Equal("Stored Province.Name is invalid or is not in canonical form.", provinceFailure.Message);
+            Assert.Equal(string.Format(Diagnostics.StoredNameInvalid, "Province.Name"), provinceFailure.Message);
         }
     });
 

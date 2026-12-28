@@ -1,3 +1,4 @@
+using Common.Resources.Messages;
 using Domain.SeedWork;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,7 +30,7 @@ public sealed class RefreshToken : ValueObject
     public static RefreshToken Rehydrate(string digest, DateTime expiresAtUtc)
     {
         if (digest is null || digest.Length != DigestLength || !digest.All(Uri.IsHexDigit))
-            throw new ArgumentException("The refresh session digest is invalid.", nameof(digest));
+            throw new ArgumentException(Diagnostics.RefreshSessionDigestInvalid, nameof(digest));
 
         return new RefreshToken(digest, DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc));
     }

@@ -83,5 +83,419 @@ namespace Common.Resources.Messages {
                 return ResourceManager.GetString("ServiceRequiresSingleMarker", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to ایجاد حساب مدیر در Identity پذیرفته نشد. تنظیم BootstrapAdmin:Email و سیاست‌های نام کاربری و گذرواژه را بررسی کنید.
+        /// </summary>
+        public static string BootstrapAccountRejected {
+            get {
+                return ResourceManager.GetString("BootstrapAccountRejected", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار BootstrapAdmin:Username متعلق به حسابی است که به بررسی دستی نیاز دارد. نام کاربری دیگری انتخاب کنید یا حساب موجود را بررسی کنید.
+        /// </summary>
+        public static string BootstrapAccountRequiresReview {
+            get {
+                return ResourceManager.GetString("BootstrapAccountRequiresReview", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تخصیص نقش Admin به حساب مدیر انجام نشد.
+        /// </summary>
+        public static string BootstrapAdminRoleAssignmentFailed {
+            get {
+                return ResourceManager.GetString("BootstrapAdminRoleAssignmentFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار BootstrapAdmin:BirthDate باید با قالب yyyy-MM-dd وارد شود.
+        /// </summary>
+        public static string BootstrapBirthDateInvalid {
+            get {
+                return ResourceManager.GetString("BootstrapBirthDateInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار BootstrapAdmin:Gender باید ۰ یا ۱ باشد.
+        /// </summary>
+        public static string BootstrapGenderInvalid {
+            get {
+                return ResourceManager.GetString("BootstrapGenderInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار BootstrapAdmin:Password باید ۱۶ تا ۲۰ نویسه و دست‌کم ۱۰ نویسهٔ متمایز داشته باشد. از حروف بزرگ و کوچک لاتین و رقم استفاده کنید. خط تیره و زیرخط نیز مجازند.
+        /// </summary>
+        public static string BootstrapPasswordInvalid {
+            get {
+                return ResourceManager.GetString("BootstrapPasswordInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیمات Username، Email، PhoneNumber، Gender، FirstName، LastName و BirthDate را در بخش BootstrapAdmin با الزامات حساب کاربری تطبیق دهید.
+        /// </summary>
+        public static string BootstrapProfileInvalid {
+            get {
+                return ResourceManager.GetString("BootstrapProfileInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیمات زیر الزامی‌اند: {0}.
+        /// </summary>
+        public static string BootstrapSettingsRequired {
+            get {
+                return ResourceManager.GetString("BootstrapSettingsRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to بخش {0} مقدار نامعتبری دارد. نوع مقادیر پیکربندی‌شده را بررسی کنید.
+        /// </summary>
+        public static string ConfigurationSectionInvalid {
+            get {
+                return ResourceManager.GetString("ConfigurationSectionInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تاریخ پایان اعتبار کوپن باید برابر با تاریخ شروع یا پس از آن باشد.
+        /// </summary>
+        public static string DiscountCouponDatesOutOfOrder {
+            get {
+                return ResourceManager.GetString("DiscountCouponDatesOutOfOrder", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار SiteSettings:IdentitySettings:PasswordRequiredLength باید مثبت باشد.
+        /// </summary>
+        public static string IdentityPasswordLengthInvalid {
+            get {
+                return ResourceManager.GetString("IdentityPasswordLengthInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیم SiteSettings:JwtSettings:Audience الزامی است.
+        /// </summary>
+        public static string JwtAudienceRequired {
+            get {
+                return ResourceManager.GetString("JwtAudienceRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to کلید رمزنگاری SiteSettings:JwtSettings:EncryptKey باید ۱۶ بایت و با قالب Base64 باشد.
+        /// </summary>
+        public static string JwtEncryptionKeyInvalid {
+            get {
+                return ResourceManager.GetString("JwtEncryptionKeyInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیم SiteSettings:JwtSettings:Issuer الزامی است.
+        /// </summary>
+        public static string JwtIssuerRequired {
+            get {
+                return ResourceManager.GetString("JwtIssuerRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیم SiteSettings:JwtSettings:ExpirationMinutes باید از NotBeforeMinutes بزرگ‌تر باشد و NotBeforeMinutes نباید منفی باشد.
+        /// </summary>
+        public static string JwtLifetimeInvalid {
+            get {
+                return ResourceManager.GetString("JwtLifetimeInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to کلید امضای SiteSettings:JwtSettings:SecretKey باید دست‌کم ۳۲ بایت در UTF-8 باشد.
+        /// </summary>
+        public static string JwtSigningKeyInvalid {
+            get {
+                return ResourceManager.GetString("JwtSigningKeyInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیم SiteSettings:LoginUrl باید یک نشانی نسبی برای ورود باشد.
+        /// </summary>
+        public static string LoginUrlInvalid {
+            get {
+                return ResourceManager.GetString("LoginUrlInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to کش مجوزها مستلزم فعال‌بودن SiteSettings:RedisSettings:IsEnabled است.
+        /// </summary>
+        public static string PermissionCacheRedisRequired {
+            get {
+                return ResourceManager.GetString("PermissionCacheRedisRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید مثبت باشد.
+        /// </summary>
+        public static string PermissionCacheTtlInvalid {
+            get {
+                return ResourceManager.GetString("PermissionCacheTtlInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to یک فرمان آماده‌سازی را بدون آرگومان اضافی اجرا کنید. پیکربندی را از طریق متغیرهای محیطی یا User Secrets در محیط Development وارد کنید.
+        /// </summary>
+        public static string ProvisioningArgumentsInvalid {
+            get {
+                return ResourceManager.GetString("ProvisioningArgumentsInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to آماده‌سازی انجام نشد. مقصد پایگاه داده، اتصال و مجوزها را بررسی کنید.
+        /// </summary>
+        public static string ProvisioningFailed {
+            get {
+                return ResourceManager.GetString("ProvisioningFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to پیش از آماده‌سازی، مهاجرت‌های پایگاه داده را با فرمان --migrate اعمال کنید.
+        /// </summary>
+        public static string ProvisioningMigrationsRequired {
+            get {
+                return ResourceManager.GetString("ProvisioningMigrationsRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to وقتی Redis فعال است، مقدار SiteSettings:RedisSettings:Connection باید یک پیکربندی معتبر Redis باشد.
+        /// </summary>
+        public static string RedisConfigurationInvalid {
+            get {
+                return ResourceManager.GetString("RedisConfigurationInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to وقتی Redis فعال است، در SiteSettings:RedisSettings:Connection باید نشانی اتصال مشخص شود.
+        /// </summary>
+        public static string RedisEndpointRequired {
+            get {
+                return ResourceManager.GetString("RedisEndpointRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تنظیم {0} باید یک رشتهٔ اتصال معتبر SQL Server با نام صریح سرور و پایگاه داده باشد.
+        /// </summary>
+        public static string SqlServerConfigurationInvalid {
+            get {
+                return ResourceManager.GetString("SqlServerConfigurationInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to رکورد ذخیره‌شدهٔ کاربر نامعتبر است.
+        /// </summary>
+        public static string StoredIdentityUserInvalid {
+            get {
+                return ResourceManager.GetString("StoredIdentityUserInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to اطلاعات نشست تمدید ذخیره‌شده ناقص است.
+        /// </summary>
+        public static string StoredRefreshSessionIncomplete {
+            get {
+                return ResourceManager.GetString("StoredRefreshSessionIncomplete", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار SiteSettings:UseTokenClaim باید true یا false باشد.
+        /// </summary>
+        public static string UseTokenClaimInvalid {
+            get {
+                return ResourceManager.GetString("UseTokenClaimInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to آرگومان خالی است.
+        /// </summary>
+        public static string ArgumentEmpty {
+            get {
+                return ResourceManager.GetString("ArgumentEmpty", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to آرگومان خالی است. {0}
+        /// </summary>
+        public static string ArgumentEmptyWithDetail {
+            get {
+                return ResourceManager.GetString("ArgumentEmptyWithDetail", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to آرگومان الزامی است.
+        /// </summary>
+        public static string ArgumentRequired {
+            get {
+                return ResourceManager.GetString("ArgumentRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to تاریخ تولد الزامی است.
+        /// </summary>
+        public static string BirthDateRequired {
+            get {
+                return ResourceManager.GetString("BirthDateRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to ایجاد نقش الزامی «{0}» انجام نشد.
+        /// </summary>
+        public static string BootstrapRoleCreationFailed {
+            get {
+                return ResourceManager.GetString("BootstrapRoleCreationFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مجموعهٔ مجوزها در دادهٔ کش وجود ندارد.
+        /// </summary>
+        public static string CachedPermissionSetMissing {
+            get {
+                return ResourceManager.GetString("CachedPermissionSetMissing", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to ذخیرهٔ تغییرات همراه با رویداد دامنه به تراکنشی تحت مدیریت ApplicationDbContext نیاز دارد.
+        /// </summary>
+        public static string DomainEventsRequireManagedTransaction {
+            get {
+                return ResourceManager.GetString("DomainEventsRequireManagedTransaction", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to نام نامعتبر است.
+        /// </summary>
+        public static string FirstNameInvalid {
+            get {
+                return ResourceManager.GetString("FirstNameInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to کد جنسیت نامعتبر است.
+        /// </summary>
+        public static string GenderCodeInvalid {
+            get {
+                return ResourceManager.GetString("GenderCodeInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to نام خانوادگی نامعتبر است.
+        /// </summary>
+        public static string LastNameInvalid {
+            get {
+                return ResourceManager.GetString("LastNameInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to شناسهٔ کاربر ذخیره‌شده الزامی است.
+        /// </summary>
+        public static string PersistentUserIdRequired {
+            get {
+                return ResourceManager.GetString("PersistentUserIdRequired", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to چکیدهٔ توکن تمدید نامعتبر است.
+        /// </summary>
+        public static string RefreshSessionDigestInvalid {
+            get {
+                return ResourceManager.GetString("RefreshSessionDigestInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار ذخیره‌شدهٔ DiscountCoupon.{0} باید فقط شامل تاریخ باشد.
+        /// </summary>
+        public static string StoredDiscountCouponDateHasTime {
+            get {
+                return ResourceManager.GetString("StoredDiscountCouponDateHasTime", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار ذخیره‌شدهٔ DiscountCoupon.DiscountPercent خارج از بازهٔ مجاز است.
+        /// </summary>
+        public static string StoredDiscountPercentInvalid {
+            get {
+                return ResourceManager.GetString("StoredDiscountPercentInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to نام کامل ذخیره‌شده نامعتبر است.
+        /// </summary>
+        public static string StoredFullNameInvalid {
+            get {
+                return ResourceManager.GetString("StoredFullNameInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار ذخیره‌شدهٔ «{0}» نامعتبر است یا به شکل استاندارد ذخیره نشده است.
+        /// </summary>
+        public static string StoredNameInvalid {
+            get {
+                return ResourceManager.GetString("StoredNameInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to نام کاربری ذخیره‌شده نامعتبر است.
+        /// </summary>
+        public static string StoredUsernameInvalid {
+            get {
+                return ResourceManager.GetString("StoredUsernameInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to برای صدور توکن، حساب کاربری باید موجود باشد.
+        /// </summary>
+        public static string TokenAccountRequired {
+            get {
+                return ResourceManager.GetString("TokenAccountRequired", resourceCulture);
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Infrastructure.Identity.Persistence;
@@ -97,7 +98,7 @@ public sealed class IdentityUserRecordTests
         }
 
         var error = Assert.Throws<InvalidOperationException>(() => record.ToDomain());
-        Assert.Equal("The stored identity user record is invalid.", error.Message);
+        Assert.Equal(Diagnostics.StoredIdentityUserInvalid, error.Message);
         Assert.IsType<ArgumentException>(error.InnerException);
         Assert.DoesNotContain(privateValue, error.ToString());
     }

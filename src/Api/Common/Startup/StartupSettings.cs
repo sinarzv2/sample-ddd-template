@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using Common.Resources.Messages;
 using Infrastructure.Configuration;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
@@ -17,30 +19,30 @@ internal static class StartupSettings
 
         var jwt = ReadSection<JwtSettings>(configuration, "SiteSettings:JwtSettings", errors);
         if (string.IsNullOrWhiteSpace(jwt.SecretKey) || Encoding.UTF8.GetByteCount(jwt.SecretKey) < 32)
-            errors.Add("SiteSettings:JwtSettings:SecretKey requires a signing key of at least 32 UTF-8 bytes.");
+            errors.Add(Diagnostics.JwtSigningKeyInvalid);
 
         Span<byte> encryptionKey = stackalloc byte[16];
         if (string.IsNullOrWhiteSpace(jwt.EncryptKey) ||
             !Convert.TryFromBase64String(jwt.EncryptKey, encryptionKey, out var length) ||
             length != encryptionKey.Length)
-            errors.Add("SiteSettings:JwtSettings:EncryptKey requires a Base64-encoded 16-byte encryption key.");
+            errors.Add(Diagnostics.JwtEncryptionKeyInvalid);
 
         if (string.IsNullOrWhiteSpace(jwt.Issuer))
-            errors.Add("SiteSettings:JwtSettings:Issuer is required.");
+            errors.Add(Diagnostics.JwtIssuerRequired);
         if (string.IsNullOrWhiteSpace(jwt.Audience))
-            errors.Add("SiteSettings:JwtSettings:Audience is required.");
+            errors.Add(Diagnostics.JwtAudienceRequired);
         if (jwt.ExpirationMinutes <= 0 || jwt.NotBeforeMinutes < 0 || jwt.NotBeforeMinutes >= jwt.ExpirationMinutes)
-            errors.Add("SiteSettings:JwtSettings:ExpirationMinutes must be greater than NotBeforeMinutes, which must be nonnegative.");
+            errors.Add(Diagnostics.JwtLifetimeInvalid);
 
         var identity = ReadIdentity(configuration, errors);
         var redis = ReadRedis(configuration, errors);
 
         var loginUrl = configuration["SiteSettings:LoginUrl"];
         if (string.IsNullOrWhiteSpace(loginUrl) || !Uri.TryCreate(loginUrl, UriKind.Relative, out _))
-            errors.Add("SiteSettings:LoginUrl requires a relative login URL.");
+            errors.Add(Diagnostics.LoginUrlInvalid);
 
         if (!bool.TryParse(configuration["SiteSettings:UseTokenClaim"] ?? "false", out var useTokenClaim))
-            errors.Add("SiteSettings:UseTokenClaim must be true or false.");
+            errors.Add(Diagnostics.UseTokenClaimInvalid);
 
         ThrowIfInvalid(errors);
         return new SiteSettings
@@ -71,10 +73,10 @@ internal static class StartupSettings
         {
             redis ??= ReadRedis(configuration, errors);
             if (!redis.IsEnabled)
-                errors.Add("Permission caching requires SiteSettings:RedisSettings:IsEnabled.");
+                errors.Add(Diagnostics.PermissionCacheRedisRequired);
 
             if (cache.AbsoluteTtlSeconds <= 0)
-                errors.Add("SiteSettings:PermissionCache:AbsoluteTtlSeconds must be positive.");
+                errors.Add(Diagnostics.PermissionCacheTtlInvalid);
         }
 
         ThrowIfInvalid(errors);
@@ -89,11 +91,11 @@ internal static class StartupSettings
             try
             {
                 if (ConfigurationOptions.Parse(redis.Connection).EndPoints.Count == 0)
-                    errors.Add("SiteSettings:RedisSettings:Connection requires a Redis endpoint when Redis is enabled.");
+                    errors.Add(Diagnostics.RedisEndpointRequired);
             }
             catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)
             {
-                errors.Add("SiteSettings:RedisSettings:Connection must be a valid Redis configuration when Redis is enabled.");
+                errors.Add(Diagnostics.RedisConfigurationInvalid);
             }
         }
 
@@ -113,14 +115,14 @@ internal static class StartupSettings
             // Connection-string parser exceptions can contain supplied configuration.
         }
 
-        errors.Add($"{SqlServerKey} requires a valid SQL Server connection string with an explicit server and database.");
+        errors.Add(string.Format(CultureInfo.CurrentCulture, Diagnostics.SqlServerConfigurationInvalid, SqlServerKey));
     }
 
     private static IdentitySettings ReadIdentity(IConfiguration configuration, List<string> errors)
     {
         var settings = ReadSection<IdentitySettings>(configuration, "SiteSettings:IdentitySettings", errors);
         if (settings.PasswordRequiredLength <= 0)
-            errors.Add("SiteSettings:IdentitySettings:PasswordRequiredLength must be positive.");
+            errors.Add(Diagnostics.IdentityPasswordLengthInvalid);
         return settings;
     }
 
@@ -132,14 +134,17 @@ internal static class StartupSettings
         }
         catch (InvalidOperationException)
         {
-            errors.Add($"{path} contains an invalid setting. Check the configured option types.");
+            errors.Add(string.Format(CultureInfo.CurrentCulture, Diagnostics.ConfigurationSectionInvalid, path));
             return new T();
         }
     }
 
+    internal static OptionsValidationException InvalidSettings(IEnumerable<string> errors) =>
+        new(Options.DefaultName, typeof(SiteSettings), errors);
+
     private static void ThrowIfInvalid(List<string> errors)
     {
         if (errors.Count != 0)
-            throw new OptionsValidationException(Options.DefaultName, typeof(SiteSettings), errors);
+            throw InvalidSettings(errors);
     }
 }

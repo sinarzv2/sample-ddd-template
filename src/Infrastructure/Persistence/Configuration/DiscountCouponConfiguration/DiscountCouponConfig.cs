@@ -1,4 +1,6 @@
-﻿using Domain.Aggregates.DiscountCoupons;
+﻿using System.Globalization;
+using Common.Resources.Messages;
+using Domain.Aggregates.DiscountCoupons;
 using Domain.Aggregates.DiscountCoupons.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -33,7 +35,7 @@ class DiscountCouponConfig : IEntityTypeConfiguration<DiscountCoupon>
     {
         var result = DiscountPercent.Create(value);
         if (!result.IsSuccess)
-            throw new InvalidOperationException("Stored DiscountCoupon.DiscountPercent is outside the allowed range.");
+            throw new InvalidOperationException(Diagnostics.StoredDiscountPercentInvalid);
 
         return result.Data;
     }
@@ -41,7 +43,8 @@ class DiscountCouponConfig : IEntityTypeConfiguration<DiscountCoupon>
     private static DateTime RequireDateOnly(DateTime value, string property)
     {
         if (value != value.Date)
-            throw new InvalidOperationException($"Stored DiscountCoupon.{property} must be a date without a time component.");
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                Diagnostics.StoredDiscountCouponDateHasTime, property));
 
         return value;
     }

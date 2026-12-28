@@ -1,3 +1,4 @@
+using Common.Resources.Messages;
 using System.Diagnostics;
 using System.Text.Json;
 using Application.Abstractions;
@@ -88,7 +89,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
                 {
                     case "hit":
                         var values = JsonSerializer.Deserialize<string[]>((string)result[1]!)
-                            ?? throw new JsonException("Missing permission set.");
+                            ?? throw new JsonException(Diagnostics.CachedPermissionSetMissing);
                         return Unexpired(values, started, (long)result[2]);
                     case "load":
                         var owner = (string)result[1]!;

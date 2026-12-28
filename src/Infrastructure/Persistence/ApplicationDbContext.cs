@@ -1,3 +1,4 @@
+using Common.Resources.Messages;
 using System.Transactions;
 using IsolationLevel = System.Data.IsolationLevel;
 using Domain.Aggregates.Cities;
@@ -143,7 +144,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
             (Transaction.Current is not null || Database.GetEnlistedTransaction() is not null ||
              (Database.CurrentTransaction is { } transaction && _transactionEvents?.Transaction != transaction)))
         {
-            throw new InvalidOperationException("Saves with domain events require a transaction managed by ApplicationDbContext.");
+            throw new InvalidOperationException(Diagnostics.DomainEventsRequireManagedTransaction);
         }
 
         var now = DateTime.Now;

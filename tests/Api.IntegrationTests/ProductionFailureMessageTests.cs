@@ -212,6 +212,28 @@ public sealed class ProductionFailureMessageTests
         await AssertErrors(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
     }
 
+    [Theory]
+    [InlineData("fa-IR", false)]
+    [InlineData("en-US", true)]
+    public async Task Persistence_diagnostics_and_nested_exception_details_stay_off_the_wire(string culture, bool v2)
+    {
+        using var factory = new TestingApiFactory("Production");
+        var validator = new InlineValidator<LoginCommand>();
+        validator.RuleFor(command => command.UserName).Must(_ =>
+            throw new InvalidOperationException(Diagnostics.StoredIdentityUserInvalid,
+                new ArgumentException(Input + " private database statement")));
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IValidator<LoginCommand>>(validator)));
+        using var client = CreateClient(host, culture);
+        using HttpContent credentials = v2
+            ? JsonContent.Create(new { userName = Input, password = Password })
+            : new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
+
+        using var response = await client.PostAsync(v2 ? "/api/v2/account/login" : Route + "/Login", credentials);
+
+        await AssertErrors(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
+    }
+
     private static RegisterUserCommand Registration(string userName, string email, string password = Password, int gender = 1) => new()
     {
         UserName = userName, Email = email, Password = password, ConfirmPassword = password, Gender = gender,

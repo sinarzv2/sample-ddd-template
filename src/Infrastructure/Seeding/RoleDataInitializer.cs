@@ -1,3 +1,5 @@
+using System.Globalization;
+using Common.Resources.Messages;
 using Infrastructure.Identity;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
@@ -21,7 +23,8 @@ public sealed class RoleDataInitializer : ISeedingScopedService
 
             var role = Role.Create(roleName);
             if (!role.IsSuccess || !(await _roles.CreateAsync(IdentityRoleRecord.FromDomain(role.Data))).Succeeded)
-                throw new DataInitializationException($"Could not create the required {roleName} role.");
+                throw DataInitializationException.ForOperator(string.Format(CultureInfo.CurrentCulture,
+                    Diagnostics.BootstrapRoleCreationFailed, roleName));
         }
     }
 }

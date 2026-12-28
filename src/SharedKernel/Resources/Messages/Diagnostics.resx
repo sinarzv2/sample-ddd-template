@@ -13,4 +13,142 @@
   <data name="ServiceRequiresSingleMarker" xml:space="preserve">
     <value>سرویس «{0}» باید دقیقاً یک نشانگر ثبت داشته باشد.</value>
   </data>
+  <data name="BootstrapAccountRejected" xml:space="preserve">
+    <value>ایجاد حساب مدیر در Identity پذیرفته نشد. تنظیم BootstrapAdmin:Email و سیاست‌های نام کاربری و گذرواژه را بررسی کنید.</value>
+  </data>
+  <data name="BootstrapAccountRequiresReview" xml:space="preserve">
+    <value>مقدار BootstrapAdmin:Username متعلق به حسابی است که به بررسی دستی نیاز دارد. نام کاربری دیگری انتخاب کنید یا حساب موجود را بررسی کنید.</value>
+  </data>
+  <data name="BootstrapAdminRoleAssignmentFailed" xml:space="preserve">
+    <value>تخصیص نقش Admin به حساب مدیر انجام نشد.</value>
+  </data>
+  <data name="BootstrapBirthDateInvalid" xml:space="preserve">
+    <value>مقدار BootstrapAdmin:BirthDate باید با قالب yyyy-MM-dd وارد شود.</value>
+  </data>
+  <data name="BootstrapGenderInvalid" xml:space="preserve">
+    <value>مقدار BootstrapAdmin:Gender باید ۰ یا ۱ باشد.</value>
+  </data>
+  <data name="BootstrapPasswordInvalid" xml:space="preserve">
+    <value>مقدار BootstrapAdmin:Password باید ۱۶ تا ۲۰ نویسه و دست‌کم ۱۰ نویسهٔ متمایز داشته باشد. از حروف بزرگ و کوچک لاتین و رقم استفاده کنید. خط تیره و زیرخط نیز مجازند.</value>
+  </data>
+  <data name="BootstrapProfileInvalid" xml:space="preserve">
+    <value>تنظیمات Username، Email، PhoneNumber، Gender، FirstName، LastName و BirthDate را در بخش BootstrapAdmin با الزامات حساب کاربری تطبیق دهید.</value>
+  </data>
+  <data name="BootstrapSettingsRequired" xml:space="preserve">
+    <value>تنظیمات زیر الزامی‌اند: {0}.</value>
+  </data>
+  <data name="ConfigurationSectionInvalid" xml:space="preserve">
+    <value>بخش {0} مقدار نامعتبری دارد. نوع مقادیر پیکربندی‌شده را بررسی کنید.</value>
+  </data>
+  <data name="DiscountCouponDatesOutOfOrder" xml:space="preserve">
+    <value>تاریخ پایان اعتبار کوپن باید برابر با تاریخ شروع یا پس از آن باشد.</value>
+  </data>
+  <data name="IdentityPasswordLengthInvalid" xml:space="preserve">
+    <value>مقدار SiteSettings:IdentitySettings:PasswordRequiredLength باید مثبت باشد.</value>
+  </data>
+  <data name="JwtAudienceRequired" xml:space="preserve">
+    <value>تنظیم SiteSettings:JwtSettings:Audience الزامی است.</value>
+  </data>
+  <data name="JwtEncryptionKeyInvalid" xml:space="preserve">
+    <value>کلید رمزنگاری SiteSettings:JwtSettings:EncryptKey باید ۱۶ بایت و با قالب Base64 باشد.</value>
+  </data>
+  <data name="JwtIssuerRequired" xml:space="preserve">
+    <value>تنظیم SiteSettings:JwtSettings:Issuer الزامی است.</value>
+  </data>
+  <data name="JwtLifetimeInvalid" xml:space="preserve">
+    <value>تنظیم SiteSettings:JwtSettings:ExpirationMinutes باید از NotBeforeMinutes بزرگ‌تر باشد و NotBeforeMinutes نباید منفی باشد.</value>
+  </data>
+  <data name="JwtSigningKeyInvalid" xml:space="preserve">
+    <value>کلید امضای SiteSettings:JwtSettings:SecretKey باید دست‌کم ۳۲ بایت در UTF-8 باشد.</value>
+  </data>
+  <data name="LoginUrlInvalid" xml:space="preserve">
+    <value>تنظیم SiteSettings:LoginUrl باید یک نشانی نسبی برای ورود باشد.</value>
+  </data>
+  <data name="PermissionCacheRedisRequired" xml:space="preserve">
+    <value>کش مجوزها مستلزم فعال‌بودن SiteSettings:RedisSettings:IsEnabled است.</value>
+  </data>
+  <data name="PermissionCacheTtlInvalid" xml:space="preserve">
+    <value>مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید مثبت باشد.</value>
+  </data>
+  <data name="ProvisioningArgumentsInvalid" xml:space="preserve">
+    <value>یک فرمان آماده‌سازی را بدون آرگومان اضافی اجرا کنید. پیکربندی را از طریق متغیرهای محیطی یا User Secrets در محیط Development وارد کنید.</value>
+  </data>
+  <data name="ProvisioningFailed" xml:space="preserve">
+    <value>آماده‌سازی انجام نشد. مقصد پایگاه داده، اتصال و مجوزها را بررسی کنید.</value>
+  </data>
+  <data name="ProvisioningMigrationsRequired" xml:space="preserve">
+    <value>پیش از آماده‌سازی، مهاجرت‌های پایگاه داده را با فرمان --migrate اعمال کنید.</value>
+  </data>
+  <data name="RedisConfigurationInvalid" xml:space="preserve">
+    <value>وقتی Redis فعال است، مقدار SiteSettings:RedisSettings:Connection باید یک پیکربندی معتبر Redis باشد.</value>
+  </data>
+  <data name="RedisEndpointRequired" xml:space="preserve">
+    <value>وقتی Redis فعال است، در SiteSettings:RedisSettings:Connection باید نشانی اتصال مشخص شود.</value>
+  </data>
+  <data name="SqlServerConfigurationInvalid" xml:space="preserve">
+    <value>تنظیم {0} باید یک رشتهٔ اتصال معتبر SQL Server با نام صریح سرور و پایگاه داده باشد.</value>
+  </data>
+  <data name="StoredIdentityUserInvalid" xml:space="preserve">
+    <value>رکورد ذخیره‌شدهٔ کاربر نامعتبر است.</value>
+  </data>
+  <data name="StoredRefreshSessionIncomplete" xml:space="preserve">
+    <value>اطلاعات نشست تمدید ذخیره‌شده ناقص است.</value>
+  </data>
+  <data name="UseTokenClaimInvalid" xml:space="preserve">
+    <value>مقدار SiteSettings:UseTokenClaim باید true یا false باشد.</value>
+  </data>
+  <data name="ArgumentEmpty" xml:space="preserve">
+    <value>آرگومان خالی است.</value>
+  </data>
+  <data name="ArgumentEmptyWithDetail" xml:space="preserve">
+    <value>آرگومان خالی است. {0}</value>
+  </data>
+  <data name="ArgumentRequired" xml:space="preserve">
+    <value>آرگومان الزامی است.</value>
+  </data>
+  <data name="BirthDateRequired" xml:space="preserve">
+    <value>تاریخ تولد الزامی است.</value>
+  </data>
+  <data name="BootstrapRoleCreationFailed" xml:space="preserve">
+    <value>ایجاد نقش الزامی «{0}» انجام نشد.</value>
+  </data>
+  <data name="CachedPermissionSetMissing" xml:space="preserve">
+    <value>مجموعهٔ مجوزها در دادهٔ کش وجود ندارد.</value>
+  </data>
+  <data name="DomainEventsRequireManagedTransaction" xml:space="preserve">
+    <value>ذخیرهٔ تغییرات همراه با رویداد دامنه به تراکنشی تحت مدیریت ApplicationDbContext نیاز دارد.</value>
+  </data>
+  <data name="FirstNameInvalid" xml:space="preserve">
+    <value>نام نامعتبر است.</value>
+  </data>
+  <data name="GenderCodeInvalid" xml:space="preserve">
+    <value>کد جنسیت نامعتبر است.</value>
+  </data>
+  <data name="LastNameInvalid" xml:space="preserve">
+    <value>نام خانوادگی نامعتبر است.</value>
+  </data>
+  <data name="PersistentUserIdRequired" xml:space="preserve">
+    <value>شناسهٔ کاربر ذخیره‌شده الزامی است.</value>
+  </data>
+  <data name="RefreshSessionDigestInvalid" xml:space="preserve">
+    <value>چکیدهٔ توکن تمدید نامعتبر است.</value>
+  </data>
+  <data name="StoredDiscountCouponDateHasTime" xml:space="preserve">
+    <value>مقدار ذخیره‌شدهٔ DiscountCoupon.{0} باید فقط شامل تاریخ باشد.</value>
+  </data>
+  <data name="StoredDiscountPercentInvalid" xml:space="preserve">
+    <value>مقدار ذخیره‌شدهٔ DiscountCoupon.DiscountPercent خارج از بازهٔ مجاز است.</value>
+  </data>
+  <data name="StoredFullNameInvalid" xml:space="preserve">
+    <value>نام کامل ذخیره‌شده نامعتبر است.</value>
+  </data>
+  <data name="StoredNameInvalid" xml:space="preserve">
+    <value>مقدار ذخیره‌شدهٔ «{0}» نامعتبر است یا به شکل استاندارد ذخیره نشده است.</value>
+  </data>
+  <data name="StoredUsernameInvalid" xml:space="preserve">
+    <value>نام کاربری ذخیره‌شده نامعتبر است.</value>
+  </data>
+  <data name="TokenAccountRequired" xml:space="preserve">
+    <value>برای صدور توکن، حساب کاربری باید موجود باشد.</value>
+  </data>
 </root>

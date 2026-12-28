@@ -1,3 +1,4 @@
+using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Domain.SharedKernel.ValueObjects;
@@ -47,7 +48,7 @@ public sealed class IdentityUserRecord : IdentityUser<Guid>, IAuditedIdentityRec
         }
         catch (ArgumentException exception)
         {
-            throw new InvalidOperationException("The stored identity user record is invalid.", exception);
+            throw new InvalidOperationException(Diagnostics.StoredIdentityUserInvalid, exception);
         }
     }
 
@@ -62,7 +63,7 @@ public sealed class IdentityUserRecord : IdentityUser<Guid>, IAuditedIdentityRec
         if (RefreshTokenDigest is null && RefreshTokenExpiresAtUtc is null)
             return null;
         if (RefreshTokenDigest is null || RefreshTokenExpiresAtUtc is null)
-            throw new ArgumentException("The refresh session is incomplete.");
+            throw new ArgumentException(Diagnostics.StoredRefreshSessionIncomplete);
 
         return RefreshToken.Rehydrate(RefreshTokenDigest, RefreshTokenExpiresAtUtc.Value);
     }

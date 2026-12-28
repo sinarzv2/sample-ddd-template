@@ -96,7 +96,7 @@ internal sealed class TokenIssuer : ITokenIssuer, IIdentityScopedService
     private async Task<IEnumerable<Claim>> GetClaimsAsync(User user)
     {
         var record = await _signInManager.UserManager.FindByIdAsync(user.Id.ToString())
-            ?? throw new InvalidOperationException("The account must exist before issuing a token.");
+            ?? throw new InvalidOperationException(Diagnostics.TokenAccountRequired);
         var result = await _signInManager.ClaimsFactory.CreateAsync(record);
         return _siteSettings.UseTokenClaim ? result.Claims :
             result.Claims.Where(d => d.Type != ConstantClaim.Permission && d.Type != ClaimTypes.Role);

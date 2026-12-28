@@ -1,3 +1,4 @@
+using Common.Resources.Messages;
 using Infrastructure.Identity;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
@@ -20,13 +21,11 @@ public sealed class UserDataInitializer : ISeedingScopedService
             password.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_')) ||
             !password.Any(char.IsUpper) || !password.Any(char.IsLower) || !password.Any(char.IsDigit) ||
             password.Distinct().Count() < 10 || !Password.Create(password).IsSuccess)
-            throw new DataInitializationException(
-                "BootstrapAdmin:Password requires 16–20 characters, at least 10 distinct, with uppercase, lowercase and digits. Use only letters, digits, hyphens and underscores.");
+            throw DataInitializationException.ForOperator(Diagnostics.BootstrapPasswordInvalid);
 
         var user = User.Create(username, password, email, phoneNumber, gender, firstName, lastName, birthDate);
         if (!user.IsSuccess)
-            throw new DataInitializationException(
-                "Check BootstrapAdmin:Username, Email, PhoneNumber, Gender, FirstName, LastName and BirthDate against the account profile requirements.");
+            throw DataInitializationException.ForOperator(Diagnostics.BootstrapProfileInvalid);
 
         return user.Data;
     }
@@ -40,16 +39,14 @@ public sealed class UserDataInitializer : ISeedingScopedService
                 existing.IsActive && await _users.IsInRoleAsync(existing, ConstantRoles.Admin))
                 return;
 
-            throw new DataInitializationException(
-                "BootstrapAdmin:Username already belongs to an account that requires manual review. Choose a new username or review the existing account.");
+            throw DataInitializationException.ForOperator(Diagnostics.BootstrapAccountRequiresReview);
         }
 
         var record = IdentityUserRecord.FromDomain(candidate);
         if (!(await _users.CreateAsync(record, password)).Succeeded)
-            throw new DataInitializationException(
-                "Identity rejected the admin account. Check BootstrapAdmin:Email and the configured Identity username and password policies.");
+            throw DataInitializationException.ForOperator(Diagnostics.BootstrapAccountRejected);
 
         if (!(await _users.AddToRoleAsync(record, ConstantRoles.Admin)).Succeeded)
-            throw new DataInitializationException("Could not assign the Admin role.");
+            throw DataInitializationException.ForOperator(Diagnostics.BootstrapAdminRoleAssignmentFailed);
     }
 }

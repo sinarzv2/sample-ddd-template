@@ -1,4 +1,5 @@
-﻿using SharedKernel.Results;
+﻿using Common.Resources.Messages;
+using SharedKernel.Results;
 using Domain.SeedWork;
 using Domain.SharedKernel.Enumerations;
 
@@ -41,7 +42,7 @@ public class FullName : ValueObject
     {
         var genderResult = Gender.GetByValue(gender);
         if (!genderResult.IsSuccess)
-            throw new ArgumentException("The gender code is invalid.", nameof(gender));
+            throw new ArgumentException(Diagnostics.GenderCodeInvalid, nameof(gender));
 
         return new FullName(genderResult.Data, FirstName.Rehydrate(firstName), LastName.Rehydrate(lastName));
     }
