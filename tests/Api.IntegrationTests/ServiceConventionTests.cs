@@ -12,9 +12,13 @@ using FluentValidation;
 using Infrastructure;
 using Infrastructure.Configuration;
 using Infrastructure.Permissions;
+using Infrastructure.Persistence;
 using Infrastructure.Registration;
 using Infrastructure.Seeding;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
@@ -135,8 +139,10 @@ public sealed class ServiceConventionTests
         Assert.Throws<DuplicateTypeRegistrationException>(() => services.AddInfrastructurePersistence(null));
     }
 
-    [Fact]
-    public void Composes_provisioning_without_http_request_handlers_or_optional_redis()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Composes_provisioning_without_http_request_handlers_or_optional_redis(bool enableRedis)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -148,28 +154,53 @@ public sealed class ServiceConventionTests
             descriptor.ServiceType == typeof(RoleDataInitializer) ||
             descriptor.ServiceType == typeof(UserDataInitializer) ||
             descriptor.ServiceType == typeof(ITokenIssuer) ||
-            descriptor.ServiceType == typeof(Infrastructure.Permissions.RequestPermissionLookup));
+            descriptor.ServiceType == typeof(IEffectivePermissionCache));
+        AssertNoPermissionLookups(services);
 
-        services.AddInfrastructurePermissionCache(new PermissionCacheSettings(), null, Mock.Of<IHostEnvironment>());
+        var redis = enableRedis ? new RedisSettings { Connection = "127.0.0.1:1" } : null;
+        var environment = Mock.Of<IHostEnvironment>(host => host.ApplicationName == "Api" &&
+            host.EnvironmentName == "Testing");
+        services.AddInfrastructurePermissionCache(new PermissionCacheSettings { IsEnabled = enableRedis }, redis, environment);
         services.AddInfrastructureIdentity(new IdentitySettings());
         services.AddInfrastructureSeeding();
+        AssertNoPermissionLookups(services);
 
-        using var provider = services.BuildServiceProvider(validateScopes: true);
-        using var scope = provider.CreateScope();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using var scope = provider.CreateAsyncScope();
         var scoped = scope.ServiceProvider;
         Assert.Single(scoped.GetServices<ICurrentUser>());
         Assert.Single(scoped.GetServices<IDomainEventPublisher>());
         Assert.Single(scoped.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>());
         Assert.Single(scoped.GetServices<RoleDataInitializer>());
         Assert.Single(scoped.GetServices<UserDataInitializer>());
-        Assert.Single(scoped.GetServices<Infrastructure.Permissions.RequestPermissionLookup>());
+        Assert.Empty(scoped.GetServices<Infrastructure.Permissions.RequestPermissionLookup>());
         Assert.Empty(scoped.GetServices<IRequestPermissionLookup>());
         Assert.Empty(scoped.GetServices<IRequestHandler<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>());
         Assert.Empty(scoped.GetServices<IValidator<GetClaimsByTypeQuery>>());
-        Assert.Empty(scoped.GetServices<IEffectivePermissionCache>());
-        Assert.Empty(scoped.GetServices<PermissionChangeInterceptor>());
-        Assert.Empty(scoped.GetServices<PermissionCommitInterceptor>());
+        var interceptors = scoped.GetRequiredService<DbContextOptions<ApplicationDbContext>>()
+            .FindExtension<CoreOptionsExtension>()?.Interceptors;
+        if (enableRedis)
+        {
+            Assert.Same(scoped.GetRequiredService<RedisPermissionCache>(),
+                Assert.Single(scoped.GetServices<IEffectivePermissionCache>()));
+            Assert.Collection(Assert.IsAssignableFrom<IEnumerable<IInterceptor>>(interceptors),
+                changes => Assert.Same(Assert.Single(scoped.GetServices<PermissionChangeInterceptor>()), changes),
+                commit => Assert.Same(Assert.Single(scoped.GetServices<PermissionCommitInterceptor>()), commit));
+        }
+        else
+        {
+            Assert.Empty(scoped.GetServices<IEffectivePermissionCache>());
+            Assert.Empty(scoped.GetServices<PermissionChangeInterceptor>());
+            Assert.Empty(scoped.GetServices<PermissionCommitInterceptor>());
+            Assert.Null(interceptors);
+        }
     }
+
+    private static void AssertNoPermissionLookups(IServiceCollection services) =>
+        Assert.DoesNotContain(services, descriptor =>
+            descriptor.ServiceType == typeof(Infrastructure.Permissions.RequestPermissionLookup) ||
+            descriptor.ServiceType == typeof(Application.Accounts.GetClaims.RequestPermissionLookup) ||
+            descriptor.ServiceType == typeof(IRequestPermissionLookup));
 
     private static ModuleBuilder CreateFixture() => AssemblyBuilder
         .DefineDynamicAssembly(new AssemblyName("ServiceConventionFixture"), AssemblyBuilderAccess.Run)

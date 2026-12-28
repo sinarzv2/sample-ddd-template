@@ -37,6 +37,7 @@ builder.Services.AddInfrastructureIdentity(siteSettings.IdentitySettings);
 builder.Services.AddInfrastructureDistributedCache(siteSettings.RedisSettings);
 var (permissionCache, permissionRedis) = StartupSettings.ReadPermissionCache(builder.Configuration, siteSettings.RedisSettings);
 builder.Services.AddInfrastructurePermissionCache(permissionCache, permissionRedis, builder.Environment);
+builder.Services.AddInfrastructurePermissionLookup();
 
 builder.Services.AddSingleton(new PermissionAuthorizationOptions(siteSettings.UseTokenClaim));
 builder.Services.AddScoped<PermissionAuthorizationFilter>();

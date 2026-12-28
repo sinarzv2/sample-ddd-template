@@ -1,3 +1,5 @@
+using Application.Abstractions;
+using Application.Accounts.GetClaims;
 using Application.Common;
 using Application.Registration;
 using FluentValidation;
@@ -17,9 +19,16 @@ public static class DependencyInjection
         var assembly = typeof(DependencyInjection).Assembly;
         services.Scan(scan => scan.FromAssemblies(assembly)
             .AddClasses(classes => classes.AssignableTo<IApplicationScopedService>()
-                .Where(type => ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+                .Where(type => type != typeof(RequestPermissionLookup) &&
+                    ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
             .UsingRegistrationStrategy(RegistrationStrategy.Throw)
             .AsMatchingInterface()
+            .WithScopedLifetime()
+            .AddClasses(classes => classes.AssignableTo<IApplicationScopedService>()
+                .Where(type => type == typeof(RequestPermissionLookup) &&
+                    ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsSelfWithInterfaces(contract => contract == typeof(IRequestPermissionLookup))
             .WithScopedLifetime());
         AddDomainEventServices(services);
         services.AddMediatR(config => config.RegisterServicesFromAssembly(assembly));

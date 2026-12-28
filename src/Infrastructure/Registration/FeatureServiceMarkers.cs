@@ -4,4 +4,4 @@ internal interface IIdentityScopedService;
 
 internal interface ISeedingScopedService;
 
-internal interface IPermissionCacheScopedService;
+internal interface IPermissionLookupScopedService;

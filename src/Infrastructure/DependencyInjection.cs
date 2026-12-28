@@ -25,7 +25,7 @@ public static class DependencyInjection
     private static readonly Type[] ServiceMarkers =
     [
         typeof(IScopedService), typeof(ITransientService), typeof(IIdentityScopedService),
-        typeof(ISeedingScopedService), typeof(IPermissionCacheScopedService)
+        typeof(ISeedingScopedService), typeof(IPermissionLookupScopedService)
     ];
 
     public static void AddInfrastructurePersistence(this IServiceCollection services, string? connectionString)
@@ -107,10 +107,14 @@ public static class DependencyInjection
         }
     }
 
+    public static void AddInfrastructurePermissionLookup(this IServiceCollection services)
+    {
+        AddScopedConcreteServices<IPermissionLookupScopedService>(services);
+    }
+
     public static void AddInfrastructurePermissionCache(this IServiceCollection services,
         PermissionCacheSettings settings, RedisSettings? redis, IHostEnvironment environment)
     {
-        AddScopedConcreteServices<IPermissionCacheScopedService>(services);
         if (!settings.IsEnabled)
             return;
 

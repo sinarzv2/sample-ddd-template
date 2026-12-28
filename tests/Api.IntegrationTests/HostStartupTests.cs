@@ -36,6 +36,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
+using LegacyPermissionLookup = Infrastructure.Permissions.RequestPermissionLookup;
 
 namespace Api.IntegrationTests;
 
@@ -194,7 +195,6 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
 
     [Theory]
     [InlineData(typeof(ITokenIssuer))]
-    [InlineData(typeof(IRequestPermissionLookup))]
     [InlineData(typeof(ICurrentUser))]
     public void Resolves_one_instance_of_each_scoped_service_per_scope(Type contract)
     {
@@ -207,6 +207,43 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.Same(instance, first.GetRequiredService(contract));
         Assert.NotSame(instance, Assert.Single(second.GetServices(contract)));
         Assert.Null(first.GetService(instance!.GetType()));
+    }
+
+    [Fact]
+    public async Task Permission_entry_points_read_current_claims_with_redis_disabled()
+    {
+        var userId = Guid.NewGuid();
+        const string permission = "probe";
+        using var cancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        var reader = new Mock<IPermissionReader>(MockBehavior.Strict);
+        reader.SetupSequence(service => service.ReadAsync(userId, PermissionClaim.Type, token))
+            .ReturnsAsync([new ClaimDto { ClaimType = PermissionClaim.Type, ClaimValue = permission }])
+            .ReturnsAsync([])
+            .ReturnsAsync([new ClaimDto { ClaimType = PermissionClaim.Type, ClaimValue = permission }])
+            .ReturnsAsync([]);
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped<IPermissionReader>(_ => reader.Object)));
+        using var firstScope = factory.Services.CreateScope();
+        using var secondScope = factory.Services.CreateScope();
+        var first = firstScope.ServiceProvider;
+        var second = secondScope.ServiceProvider;
+
+        Assert.Null(first.GetService<IEffectivePermissionCache>());
+        var legacy = Assert.Single(first.GetServices<LegacyPermissionLookup>());
+        var application = Assert.Single(first.GetServices<IRequestPermissionLookup>());
+        Assert.Same(legacy, first.GetRequiredService<LegacyPermissionLookup>());
+        Assert.Same(application, Assert.Single(first.GetServices<RequestPermissionLookup>()));
+        Assert.NotSame(legacy, Assert.Single(second.GetServices<LegacyPermissionLookup>()));
+        Assert.NotSame(application, Assert.Single(second.GetServices<IRequestPermissionLookup>()));
+
+        var loaded = await legacy.GetAsync(userId, PermissionClaim.Type, true, token);
+        Assert.Equal(permission, Assert.Single(Assert.IsType<PermissionSnapshot>(loaded).Values));
+        Assert.False(await application.HasPermissionAsync(userId, permission, true, token));
+        Assert.True(await application.HasPermissionAsync(userId, permission, false, token));
+        var bypassed = await legacy.GetAsync(userId, PermissionClaim.Type, false, token);
+        Assert.Empty(Assert.IsType<PermissionSnapshot>(bypassed).Values);
+        reader.Verify(service => service.ReadAsync(userId, PermissionClaim.Type, token), Times.Exactly(4));
     }
 
     [Fact]

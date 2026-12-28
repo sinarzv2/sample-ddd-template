@@ -27,6 +27,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
 using Xunit;
 using Xunit.Abstractions;
+using LegacyPermissionLookup = Infrastructure.Permissions.RequestPermissionLookup;
 using Role = Domain.Aggregates.Identity.Role;
 
 namespace Api.IntegrationTests;
@@ -131,6 +132,41 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(1, _sql.Snapshot.Permission - sqlBefore.Permission);
         Assert.Equal(0, await RedisScriptCalls() - redisBefore);
+    }
+
+    [PermissionServicesFact]
+    public async Task Permission_entry_points_share_request_cache_and_bypass_it_independently()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await using var first = _first.Services.CreateAsyncScope();
+        await using var second = _first.Services.CreateAsyncScope();
+        var legacy = first.ServiceProvider.GetRequiredService<LegacyPermissionLookup>();
+        var application = first.ServiceProvider.GetRequiredService<IRequestPermissionLookup>();
+        var otherLegacy = second.ServiceProvider.GetRequiredService<LegacyPermissionLookup>();
+        var otherApplication = second.ServiceProvider.GetRequiredService<IRequestPermissionLookup>();
+        var token = CancellationToken.None;
+        var sqlBefore = _sql.Snapshot.Permission;
+
+        var snapshot = await legacy.GetAsync(_userId, PermissionClaim.Type, true, token);
+        Assert.Contains(WeatherClaim.Value, Assert.IsType<PermissionSnapshot>(snapshot).Values);
+        Assert.Equal(1, _sql.Snapshot.Permission - sqlBefore);
+        var redisBefore = await RedisScriptCalls();
+
+        Assert.True(await application.HasPermissionAsync(_userId, WeatherClaim.Value, true, token));
+        Assert.Equal(redisBefore, await RedisScriptCalls());
+        Assert.Equal(1, _sql.Snapshot.Permission - sqlBefore);
+
+        Assert.True(await application.HasPermissionAsync(_userId, WeatherClaim.Value, false, token));
+        var bypassed = await legacy.GetAsync(_userId, PermissionClaim.Type, false, token);
+        Assert.Contains(WeatherClaim.Value, Assert.IsType<PermissionSnapshot>(bypassed).Values);
+        Assert.Equal(redisBefore, await RedisScriptCalls());
+        Assert.Equal(3, _sql.Snapshot.Permission - sqlBefore);
+
+        Assert.Same(snapshot, await legacy.GetAsync(_userId, PermissionClaim.Type, true, token));
+        Assert.True(await otherApplication.HasPermissionAsync(_userId, WeatherClaim.Value, true, token));
+        Assert.NotSame(snapshot, await otherLegacy.GetAsync(_userId, PermissionClaim.Type, true, token));
+        Assert.Equal(1, await RedisScriptCalls() - redisBefore);
+        Assert.Equal(3, _sql.Snapshot.Permission - sqlBefore);
     }
 
     [PermissionServicesFact]
