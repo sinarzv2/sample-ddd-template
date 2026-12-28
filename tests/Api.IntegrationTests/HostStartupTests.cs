@@ -12,7 +12,12 @@ using Infrastructure.Configuration;
 using Domain.Aggregates.Identity.Events;
 using Infrastructure.Persistence;
 using Application.Messaging;
+using Application.Common;
+using Application.Common.Exceptions;
+using Domain.Aggregates.Identity;
+using FluentValidation;
 using MediatR;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
@@ -21,6 +26,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Moq;
 using Xunit;
 
 namespace Api.IntegrationTests;
@@ -139,7 +145,65 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
             services.GetRequiredService<IRequestHandler<RevokeTokenCommand, FluentResult>>());
         Assert.IsType<GetClaimsByTypeQueryHandler>(
             services.GetRequiredService<IRequestHandler<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>());
-        Assert.Contains(services.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>(),
-            handler => handler is UserPasswordChangedEventHandler);
+        Assert.IsType<UserPasswordChangedEventHandler>(Assert.Single(
+            services.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>()));
+    }
+
+    [Fact]
+    public void Resolves_one_open_validation_behavior_and_a_scoped_validator()
+    {
+        using var firstScope = _factory.Services.CreateScope();
+        using var secondScope = _factory.Services.CreateScope();
+        var first = firstScope.ServiceProvider;
+        var second = secondScope.ServiceProvider;
+
+        Assert.IsType<ValidateCommandBehavior<RegisterUserCommand, FluentResult>>(Assert.Single(
+            first.GetServices<IPipelineBehavior<RegisterUserCommand, FluentResult>>()));
+        Assert.IsType<ValidateCommandBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>(Assert.Single(
+            first.GetServices<IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>()));
+
+        var validator = Assert.IsType<RegisterUserValidator>(
+            Assert.Single(first.GetServices<IValidator<RegisterUserCommand>>()));
+        Assert.Same(validator, first.GetRequiredService<IValidator<RegisterUserCommand>>());
+        Assert.NotSame(validator, second.GetRequiredService<IValidator<RegisterUserCommand>>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Registration_validates_once_and_only_dispatches_a_valid_command(bool usernameTaken)
+    {
+        const string username = "Step15Probe";
+        const string password = "DisposableTest_1";
+        var accounts = new Mock<IAccountRegistration>(MockBehavior.Strict);
+        accounts.Setup(service => service.IsUsernameTakenAsync(username)).ReturnsAsync(usernameTaken);
+        accounts.Setup(service => service.RegisterAsync(It.IsAny<User>(), password, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FluentResult());
+
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped<IAccountRegistration>(_ => accounts.Object)));
+        using var scope = factory.Services.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var command = new RegisterUserCommand
+        {
+            UserName = username,
+            Password = password,
+            ConfirmPassword = password,
+            Email = "step15@example.test",
+            PhoneNumber = "09120000000",
+            FirstName = "Test",
+            LastName = "User",
+            Gender = 1,
+            BirthDate = new DateTime(1995, 1, 2)
+        };
+
+        if (usernameTaken)
+            await Assert.ThrowsAsync<MultiplyMessageException>(() => mediator.Send(command));
+        else
+            Assert.True((await mediator.Send(command)).IsSuccess);
+
+        accounts.Verify(service => service.IsUsernameTakenAsync(username), Times.Once);
+        accounts.Verify(service => service.RegisterAsync(It.IsAny<User>(), password, It.IsAny<CancellationToken>()),
+            usernameTaken ? Times.Never() : Times.Once());
     }
 }

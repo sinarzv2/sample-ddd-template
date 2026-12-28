@@ -26,6 +26,6 @@ public class ValidateCommandBehavior<TRequest, TResponse> : IPipelineBehavior<TR
         if (list.Any())
             throw new MultiplyMessageException(list);
 
-        return await next();
+        return await next(cancellationToken);
     }
 }

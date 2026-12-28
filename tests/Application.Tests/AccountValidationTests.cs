@@ -18,22 +18,27 @@ public class AccountValidationTests
 
         var exception = await Assert.ThrowsAsync<MultiplyMessageException>(() =>
             behavior.Handle(new LoginCommand(),
-                () => throw new InvalidOperationException("The handler should not run."),
+                _ => throw new InvalidOperationException("The handler should not run."),
                 CancellationToken.None));
 
         Assert.Equal(2, exception.Messages.Count);
     }
 
     [Fact]
-    public async Task Login_with_credentials_returns_the_handler_result()
+    public async Task Login_with_credentials_forwards_cancellation_and_returns_the_handler_result()
     {
         var behavior = new ValidateCommandBehavior<LoginCommand, FluentResult<TokenDto>>(
             new[] { new LoginValidator() });
         var expected = new FluentResult<TokenDto>();
+        using var cancellation = new CancellationTokenSource();
 
         var result = await behavior.Handle(
             new LoginCommand { UserName = "baseline-user", Password = "Disposable1!" },
-            () => Task.FromResult(expected), CancellationToken.None);
+            token =>
+            {
+                Assert.Equal(cancellation.Token, token);
+                return Task.FromResult(expected);
+            }, cancellation.Token);
 
         Assert.Same(expected, result);
     }
@@ -48,7 +53,7 @@ public class AccountValidationTests
 
         var exception = await Assert.ThrowsAsync<MultiplyMessageException>(() =>
             behavior.Handle(new RefreshTokenCommand { AccessToken = accessToken, RefreshToken = refreshToken },
-                () => throw new InvalidOperationException("The handler should not run."),
+                _ => throw new InvalidOperationException("The handler should not run."),
                 CancellationToken.None));
 
         Assert.Single(exception.Messages);
