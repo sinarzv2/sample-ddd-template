@@ -27,8 +27,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\Application\Application.csproj" />
-
-
+		<InternalsVisibleTo Include="Api.IntegrationTests" />
 	</ItemGroup>
 
 

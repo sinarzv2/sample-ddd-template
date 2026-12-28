@@ -135,7 +135,7 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     }
 
     [Fact]
-    public void Scans_only_the_internal_coupon_services_as_their_intended_contracts()
+    public void Scans_the_internal_coupon_services_as_their_intended_contracts()
     {
         Assert.IsType<Autofac.Extensions.DependencyInjection.AutofacServiceProvider>(_factory.Services);
         using var firstScope = _factory.Services.CreateScope();
@@ -164,6 +164,34 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.Null(first.GetService(reader.GetType()));
         Assert.Empty(first.GetServices<IScopedService>());
         Assert.Empty(first.GetServices<ITransientService>());
+    }
+
+    [Theory]
+    [InlineData(typeof(ITokenIssuer))]
+    [InlineData(typeof(IRequestPermissionLookup))]
+    [InlineData(typeof(ICurrentUser))]
+    public void Resolves_one_instance_of_each_scoped_service_per_scope(Type contract)
+    {
+        using var firstScope = _factory.Services.CreateScope();
+        using var secondScope = _factory.Services.CreateScope();
+        var first = firstScope.ServiceProvider;
+        var second = secondScope.ServiceProvider;
+
+        var instance = Assert.Single(first.GetServices(contract));
+        Assert.Same(instance, first.GetRequiredService(contract));
+        Assert.NotSame(instance, Assert.Single(second.GetServices(contract)));
+        Assert.Null(first.GetService(instance!.GetType()));
+    }
+
+    [Fact]
+    public void Resolves_one_transient_domain_event_publisher_registration()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var publisher = Assert.Single(services.GetServices<IDomainEventPublisher>());
+
+        Assert.NotSame(publisher, services.GetRequiredService<IDomainEventPublisher>());
+        Assert.Null(services.GetService(publisher.GetType()));
     }
 
     [Fact]

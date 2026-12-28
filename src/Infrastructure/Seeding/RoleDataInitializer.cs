@@ -1,11 +1,12 @@
 using Infrastructure.Identity;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Registration;
 using Microsoft.AspNetCore.Identity;
 
 namespace Infrastructure.Seeding;
 
-public sealed class RoleDataInitializer
+public sealed class RoleDataInitializer : ISeedingScopedService
 {
     private readonly RoleManager<IdentityRoleRecord> _roles;
 

@@ -1,14 +1,15 @@
 using Application.Abstractions;
+using Application.Registration;
 using Domain.SeedWork;
 using MediatR;
 
 namespace Application.Messaging;
 
-internal sealed class MediatRDomainEventPublisher : IDomainEventPublisher
+internal sealed class DomainEventPublisher : IDomainEventPublisher, IDomainEventsTransientService
 {
     private readonly IPublisher _publisher;
 
-    public MediatRDomainEventPublisher(IPublisher publisher) => _publisher = publisher;
+    public DomainEventPublisher(IPublisher publisher) => _publisher = publisher;
 
     public Task PublishAsync(IDomainEvent domainEvent, CancellationToken cancellationToken)
     {

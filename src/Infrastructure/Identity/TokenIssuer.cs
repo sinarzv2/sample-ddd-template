@@ -5,6 +5,7 @@ using Infrastructure.Configuration;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Registration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -14,11 +15,11 @@ using System.Text;
 
 namespace Infrastructure.Identity;
 
-internal sealed class JwtService : ITokenIssuer
+internal sealed class TokenIssuer : ITokenIssuer, IIdentityScopedService
 {
     private readonly SignInManager<IdentityUserRecord> _signInManager;
     private readonly SiteSettings _siteSettings;
-    public JwtService(IOptionsSnapshot<SiteSettings> siteSetting, SignInManager<IdentityUserRecord> signInManager)
+    public TokenIssuer(IOptionsSnapshot<SiteSettings> siteSetting, SignInManager<IdentityUserRecord> signInManager)
     {
         _signInManager = signInManager;
         _siteSettings = siteSetting.Value;

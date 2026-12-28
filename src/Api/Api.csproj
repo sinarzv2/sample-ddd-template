@@ -16,6 +16,7 @@
 		  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 	  </PackageReference>
 	  <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
+	  <PackageReference Include="Scrutor" />
 	  <PackageReference Include="Serilog.AspNetCore" />
 	  <PackageReference Include="Serilog.Settings.Configuration" />
 	  <PackageReference Include="Serilog.Sinks.Console" />

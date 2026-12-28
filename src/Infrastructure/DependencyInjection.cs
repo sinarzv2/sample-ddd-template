@@ -1,27 +1,33 @@
+using System.Reflection;
 using Application.Abstractions;
 using Application.Abstractions.Persistence;
+using Application.Registration;
 using Infrastructure.Configuration;
 using Infrastructure.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Mapping;
 using Infrastructure.Permissions;
 using Infrastructure.Persistence;
-using Infrastructure.Persistence.Readers;
-using Infrastructure.Persistence.Repositories;
 using Infrastructure.Registration;
-using Infrastructure.Seeding;
 using MapsterMapper;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Scrutor;
 using StackExchange.Redis;
 
 namespace Infrastructure;
 
 public static class DependencyInjection
 {
+    private static readonly Type[] ServiceMarkers =
+    [
+        typeof(IScopedService), typeof(ITransientService), typeof(IIdentityScopedService),
+        typeof(ISeedingScopedService), typeof(IPermissionCacheScopedService)
+    ];
+
     public static void AddInfrastructurePersistence(this IServiceCollection services, string? connectionString)
     {
         services.AddSingleton(_ => InfrastructureMappings.Create());
@@ -34,17 +40,22 @@ public static class DependencyInjection
                 options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
         });
         services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<ApplicationDbContext>());
-        services.AddScoped<IPermissionReader, PermissionReader>();
+        AddPersistenceConventions(services, typeof(DependencyInjection).Assembly);
+    }
 
+    internal static void AddPersistenceConventions(IServiceCollection services, Assembly assembly)
+    {
         services.Scan(scan => scan
-            .FromAssemblies(typeof(DependencyInjection).Assembly)
+            .FromAssemblies(assembly)
             .AddClasses(classes => classes.AssignableTo<IScopedService>()
-                .Where(type => type == typeof(DiscountCouponRepository)), publicOnly: false)
-            .As<IDiscountCouponRepository>()
+                .Where(type => ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsMatchingInterface()
             .WithScopedLifetime()
             .AddClasses(classes => classes.AssignableTo<ITransientService>()
-                .Where(type => type == typeof(DiscountCouponSummaryReader)), publicOnly: false)
-            .As<IDiscountCouponSummaryReader>()
+                .Where(type => ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsMatchingInterface()
             .WithTransientLifetime());
     }
 
@@ -67,13 +78,17 @@ public static class DependencyInjection
         services.AddScoped<IAccountRegistration>(provider => provider.GetRequiredService<IdentityAccounts>());
         services.AddScoped<IAccountSessions>(provider => provider.GetRequiredService<IdentityAccounts>());
         services.AddScoped<IAccountPasswords>(provider => provider.GetRequiredService<IdentityAccounts>());
-        services.AddScoped<ITokenIssuer, JwtService>();
+        services.Scan(scan => scan.FromAssemblies(typeof(DependencyInjection).Assembly)
+            .AddClasses(classes => classes.AssignableTo<IIdentityScopedService>()
+                .Where(type => ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsMatchingInterface()
+            .WithScopedLifetime());
     }
 
     public static void AddInfrastructureSeeding(this IServiceCollection services)
     {
-        services.AddScoped<RoleDataInitializer>();
-        services.AddScoped<UserDataInitializer>();
+        AddScopedConcreteServices<ISeedingScopedService>(services);
     }
 
     public static void AddInfrastructureDistributedCache(this IServiceCollection services, RedisSettings settings)
@@ -95,7 +110,7 @@ public static class DependencyInjection
     public static void AddInfrastructurePermissionCache(this IServiceCollection services,
         PermissionCacheSettings settings, RedisSettings? redis, IHostEnvironment environment)
     {
-        services.AddScoped<RequestPermissionLookup>();
+        AddScopedConcreteServices<IPermissionCacheScopedService>(services);
         if (!settings.IsEnabled)
             return;
 
@@ -109,6 +124,14 @@ public static class DependencyInjection
         services.AddSingleton<PermissionChangeInterceptor>();
         services.AddSingleton<PermissionCommitInterceptor>();
     }
+
+    private static void AddScopedConcreteServices<TMarker>(IServiceCollection services) =>
+        services.Scan(scan => scan.FromAssemblies(typeof(DependencyInjection).Assembly)
+            .AddClasses(classes => classes.AssignableTo<TMarker>()
+                .Where(type => ServiceConvention.RequireConcreteService(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsSelf()
+            .WithScopedLifetime());
 
     private static ConfigurationOptions CreateRedisOptions(RedisSettings settings)
     {

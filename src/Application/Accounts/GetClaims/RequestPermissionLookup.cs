@@ -1,9 +1,10 @@
 using Application.Abstractions;
+using Application.Registration;
 using MediatR;
 
 namespace Application.Accounts.GetClaims;
 
-public sealed class RequestPermissionLookup : IRequestPermissionLookup
+public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplicationScopedService
 {
     private readonly IMediator _mediator;
     private readonly IEffectivePermissionCache? _cache;

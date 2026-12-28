@@ -1,20 +1,27 @@
-using Application.Abstractions;
 using Application.Common;
-using Application.Accounts.GetClaims;
-using Application.Messaging;
+using Application.Registration;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Scrutor;
 
 namespace Application;
 
 public static class DependencyInjection
 {
+    private static readonly Type[] ServiceMarkers =
+        [typeof(IApplicationScopedService), typeof(IDomainEventsTransientService)];
+
     public static void AddApplication(this IServiceCollection services)
     {
         var assembly = typeof(DependencyInjection).Assembly;
-        services.AddScoped<IRequestPermissionLookup, RequestPermissionLookup>();
-        services.AddTransient<IDomainEventPublisher, MediatRDomainEventPublisher>();
+        services.Scan(scan => scan.FromAssemblies(assembly)
+            .AddClasses(classes => classes.AssignableTo<IApplicationScopedService>()
+                .Where(type => ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsMatchingInterface()
+            .WithScopedLifetime());
+        AddDomainEventServices(services);
         services.AddMediatR(config => config.RegisterServicesFromAssembly(assembly));
         services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidateCommandBehavior<,>));
         services.AddValidatorsFromAssembly(assembly);
@@ -22,7 +29,7 @@ public static class DependencyInjection
 
     public static void AddApplicationDomainEvents(this IServiceCollection services)
     {
-        services.AddTransient<IDomainEventPublisher, MediatRDomainEventPublisher>();
+        AddDomainEventServices(services);
         services.AddMediatR(config =>
         {
             config.RegisterServicesFromAssembly(typeof(DependencyInjection).Assembly);
@@ -30,4 +37,12 @@ public static class DependencyInjection
                 contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(INotificationHandler<>));
         });
     }
+
+    private static void AddDomainEventServices(IServiceCollection services) =>
+        services.Scan(scan => scan.FromAssemblies(typeof(DependencyInjection).Assembly)
+            .AddClasses(classes => classes.AssignableTo<IDomainEventsTransientService>()
+                .Where(type => ServiceConvention.RequireMatchingInterface(type, ServiceMarkers)), publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsMatchingInterface()
+            .WithTransientLifetime());
 }

@@ -1,11 +1,12 @@
 using Application.Abstractions;
+using Infrastructure.Registration;
 using MediatR;
 using ApplicationLookup = Application.Accounts.GetClaims.RequestPermissionLookup;
 
 namespace Infrastructure.Permissions;
 
 // Keep the existing Infrastructure entry point for callers of the legacy lookup API.
-public sealed class RequestPermissionLookup
+public sealed class RequestPermissionLookup : IPermissionCacheScopedService
 {
     private readonly ApplicationLookup _lookup;
 

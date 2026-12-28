@@ -2,11 +2,12 @@ using Infrastructure.Identity;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Registration;
 using Microsoft.AspNetCore.Identity;
 
 namespace Infrastructure.Seeding;
 
-public sealed class UserDataInitializer
+public sealed class UserDataInitializer : ISeedingScopedService
 {
     private readonly UserManager<IdentityUserRecord> _users;
 

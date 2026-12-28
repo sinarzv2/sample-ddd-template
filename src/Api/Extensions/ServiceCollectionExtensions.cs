@@ -1,6 +1,6 @@
 ﻿using Api.Common.Authentication;
 using Api.Common.Swagger;
-using Application.Abstractions;
+using Application.Registration;
 using Infrastructure.Configuration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -9,6 +9,7 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 using System.Reflection;
 using System.Text;
 using Asp.Versioning;
+using Scrutor;
 
 namespace Api.Extensions;
 
@@ -17,7 +18,13 @@ public static class ServiceCollectionExtensions
     public static void AddApiCurrentUser(this IServiceCollection services)
     {
         services.AddHttpContextAccessor();
-        services.AddScoped<ICurrentUser, HttpCurrentUser>();
+        services.Scan(scan => scan.FromAssemblies(typeof(ServiceCollectionExtensions).Assembly)
+            .AddClasses(classes => classes.AssignableTo<IHttpScopedService>()
+                .Where(type => ServiceConvention.RequireMatchingInterface(type, typeof(IHttpScopedService))),
+                publicOnly: false)
+            .UsingRegistrationStrategy(RegistrationStrategy.Throw)
+            .AsMatchingInterface()
+            .WithScopedLifetime());
     }
 
     public static void AddJwtAuthentication(this IServiceCollection service, JwtSettings jwtSettings)

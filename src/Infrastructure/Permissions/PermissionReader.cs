@@ -1,11 +1,12 @@
 ﻿using Application.Accounts.GetClaims;
 using Application.Abstractions;
 using Infrastructure.Persistence;
+using Infrastructure.Registration;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Permissions;
 
-internal sealed class PermissionReader : IPermissionReader
+internal sealed class PermissionReader : IPermissionReader, IScopedService
 {
     private readonly ApplicationDbContext _context;
 
