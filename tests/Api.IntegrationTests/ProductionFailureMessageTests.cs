@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Application.Accounts.Login;
 using Application.Accounts.Register;
+using Application.Registration;
 using Common.Resources;
 using Common.Resources.Messages;
 using FluentValidation;
@@ -189,6 +190,26 @@ public sealed class ProductionFailureMessageTests
         Assert.Equal((culture, culture), validator.Cultures);
         await AssertErrors(response, throws ? HttpStatusCode.InternalServerError : HttpStatusCode.BadRequest,
             throws ? Errors.UnexpectedError : Errors.InvalidRequest);
+    }
+
+    [Theory]
+    [InlineData("fa-IR")]
+    [InlineData("en-US")]
+    public async Task Service_registration_diagnostics_do_not_appear_in_production_responses(string culture)
+    {
+        using var factory = new TestingApiFactory("Production");
+        var validator = new InlineValidator<LoginCommand>();
+        validator.RuleFor(command => command.UserName)
+            .Must(_ => ServiceConvention.RequireMatchingInterface(typeof(InlineValidator<LoginCommand>),
+                typeof(IValidator<LoginCommand>)));
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IValidator<LoginCommand>>(validator)));
+        using var client = CreateClient(host, culture);
+        using var credentials = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
+
+        using var response = await client.PostAsync(Route + "/Login", credentials);
+
+        await AssertErrors(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
     }
 
     private static RegisterUserCommand Registration(string userName, string email, string password = Password, int gender = 1) => new()

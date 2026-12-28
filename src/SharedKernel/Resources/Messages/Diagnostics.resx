@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ServiceRequiresClosedType" xml:space="preserve">
+    <value>نوع سرویس «{0}» باید بسته باشد. نوع‌های جنریک باز را به‌صورت صریح ثبت کنید.</value>
+  </data>
+  <data name="ServiceRequiresMatchingInterface" xml:space="preserve">
+    <value>سرویس «{0}» باید دقیقاً یک واسط به نام «{1}» پیاده‌سازی کند و آن واسط نباید نشانگر ثبت باشد.</value>
+  </data>
+  <data name="ServiceRequiresSingleMarker" xml:space="preserve">
+    <value>سرویس «{0}» باید دقیقاً یک نشانگر ثبت داشته باشد.</value>
+  </data>
+</root>

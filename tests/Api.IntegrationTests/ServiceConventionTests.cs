@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
 using Api.Extensions;
@@ -5,6 +6,7 @@ using Application;
 using Application.Abstractions;
 using Application.Accounts.GetClaims;
 using Application.Messaging;
+using Common.Resources.Messages;
 using Domain.Aggregates.Identity.Events;
 using FluentValidation;
 using Infrastructure;
@@ -51,12 +53,14 @@ public sealed class ServiceConventionTests
     public void Rejects_conflicting_lifetime_markers()
     {
         var fixture = CreateFixture();
-        AddClass(fixture, "NewService", typeof(INewService), typeof(IScopedService), typeof(ITransientService));
+        var implementation = AddClass(fixture, "Fixtures.NewService", typeof(INewService), typeof(IScopedService),
+            typeof(ITransientService));
 
         var error = Assert.Throws<InvalidOperationException>(() =>
             Infrastructure.DependencyInjection.AddPersistenceConventions(new ServiceCollection(), fixture.Assembly));
 
-        Assert.Contains("exactly one registration marker", error.Message);
+        Assert.Equal(string.Format(CultureInfo.CurrentCulture, Diagnostics.ServiceRequiresSingleMarker,
+            implementation.FullName), error.Message);
     }
 
     [Theory]
@@ -65,15 +69,47 @@ public sealed class ServiceConventionTests
     public void Rejects_missing_or_ambiguous_matching_interfaces(bool ambiguous)
     {
         var fixture = CreateFixture();
-        if (ambiguous)
-            AddClass(fixture, "NewService", typeof(INewService), typeof(OtherContracts.INewService), typeof(IScopedService));
-        else
-            AddClass(fixture, "NonmatchingName", typeof(INewService), typeof(IScopedService));
+        var implementation = ambiguous
+            ? AddClass(fixture, "Fixtures.NewService", typeof(INewService), typeof(OtherContracts.INewService),
+                typeof(IScopedService))
+            : AddClass(fixture, "Fixtures.NonmatchingName", typeof(INewService), typeof(IScopedService));
 
         var error = Assert.Throws<InvalidOperationException>(() =>
             Infrastructure.DependencyInjection.AddPersistenceConventions(new ServiceCollection(), fixture.Assembly));
 
-        Assert.Contains("exactly one non-marker interface", error.Message);
+        Assert.Equal(string.Format(CultureInfo.CurrentCulture, Diagnostics.ServiceRequiresMatchingInterface,
+            implementation.FullName, ambiguous ? "INewService" : "INonmatchingName"), error.Message);
+    }
+
+    [Theory]
+    [InlineData("fa-IR", "")]
+    [InlineData("en-US", "en")]
+    public void Rejects_open_generics_with_the_resource_for_the_ui_culture(string uiCulture, string resourceCulture)
+    {
+        var fixture = CreateFixture();
+        var builder = fixture.DefineType("Fixtures.OpenService`1", TypeAttributes.NotPublic | TypeAttributes.Sealed,
+            typeof(object), [typeof(IScopedService)]);
+        builder.DefineGenericParameters("T");
+        var implementation = builder.CreateType();
+        var previousUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(uiCulture);
+            var expectedResourceSet = Diagnostics.ResourceManager.GetResourceSet(CultureInfo.GetCultureInfo(resourceCulture),
+                createIfNotExists: true, tryParents: false);
+            Assert.NotNull(expectedResourceSet);
+            var template = expectedResourceSet.GetString(nameof(Diagnostics.ServiceRequiresClosedType));
+            Assert.NotNull(template);
+
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                Infrastructure.DependencyInjection.AddPersistenceConventions(new ServiceCollection(), fixture.Assembly));
+
+            Assert.Equal(string.Format(CultureInfo.CurrentCulture, template, implementation.FullName), error.Message);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previousUiCulture;
+        }
     }
 
     [Theory]

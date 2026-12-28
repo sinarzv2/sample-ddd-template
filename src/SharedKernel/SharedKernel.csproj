@@ -12,6 +12,11 @@
       <AutoGen>True</AutoGen>
       <DependentUpon>DataDictionary.resx</DependentUpon>
     </Compile>
+    <Compile Update="Resources\Messages\Diagnostics.Designer.cs">
+      <DesignTime>True</DesignTime>
+      <AutoGen>True</AutoGen>
+      <DependentUpon>Diagnostics.resx</DependentUpon>
+    </Compile>
     <Compile Update="Resources\Messages\Errors.Designer.cs">
       <DesignTime>True</DesignTime>
       <AutoGen>True</AutoGen>
@@ -35,6 +40,15 @@
       <LastGenOutput>DataDictionary.Designer.cs</LastGenOutput>
       <CustomToolNamespace>Common.Resources</CustomToolNamespace>
       <LogicalName>Common.Resources.DataDictionary.resources</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Update="Resources\Messages\Diagnostics.resx">
+      <Generator>PublicResXFileCodeGenerator</Generator>
+      <LastGenOutput>Diagnostics.Designer.cs</LastGenOutput>
+      <CustomToolNamespace>Common.Resources.Messages</CustomToolNamespace>
+      <LogicalName>Common.Resources.Messages.Diagnostics.resources</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Update="Resources\Messages\Diagnostics.en.resx">
+      <LogicalName>Common.Resources.Messages.Diagnostics.en.resources</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Update="Resources\Messages\Errors.resx">
       <Generator>PublicResXFileCodeGenerator</Generator>
