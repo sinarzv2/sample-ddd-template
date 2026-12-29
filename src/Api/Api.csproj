@@ -10,6 +10,7 @@
   <ItemGroup>
 	  <PackageReference Include="Asp.Versioning.Mvc" />
 	  <PackageReference Include="Autofac.Extensions.DependencyInjection" />
+	  <PackageReference Include="Elastic.Serilog.Sinks" />
 	  <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
 	  <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
 		  <PrivateAssets>all</PrivateAssets>
@@ -20,7 +21,6 @@
 	  <PackageReference Include="Serilog.AspNetCore" />
 	  <PackageReference Include="Serilog.Settings.Configuration" />
 	  <PackageReference Include="Serilog.Sinks.Console" />
-	  <PackageReference Include="Serilog.Sinks.Elasticsearch" />
 	  <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
 	  <PackageReference Include="Swashbuckle.AspNetCore" />
 	  <PackageReference Include="Swashbuckle.AspNetCore.Annotations" />

@@ -6,7 +6,7 @@ The API validates its configuration before accepting requests. Web startup leave
 
 Run these commands from the repository root in PowerShell 7 on x64 Windows. Start Docker Desktop in Linux container mode with the **WSL 2** backend. Compose runs SQL Server Developer and Redis. The API runs on Windows. The `logging` profile adds one Elasticsearch node.
 
-The images are pinned to SQL Server 2025 CU11 GDR1 on Ubuntu 24.04, Redis 8.12.2 on Alpine 3.23, and Elasticsearch 8.19.27. The existing Serilog sink uses Elasticsearch.Net 7.17.5 and supports Elasticsearch 8. [Microsoft image tags](https://mcr.microsoft.com/v2/mssql/server/tags/list) · [Redis image tags](https://hub.docker.com/_/redis) · [Elastic Docker image](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docker.html) · [Serilog sink compatibility](https://github.com/serilog-contrib/serilog-sinks-elasticsearch)
+The images are pinned to SQL Server 2025 CU11 GDR1 on Ubuntu 24.04 (engine 17.0.5075.4), Redis 8.12.2 on Alpine 3.23, and Elasticsearch 9.6.0 from Elastic's Docker Hub repository. The optional Elasticsearch sink uses Elastic.Serilog.Sinks 9.0.0. [SQL Server builds](https://learn.microsoft.com/en-us/troubleshoot/sql/releases/sqlserver-2025/build-versions) · [Redis image tags](https://hub.docker.com/_/redis) · [Elasticsearch image](https://hub.docker.com/r/elastic/elasticsearch/tags?name=9.6.0) · [Elastic sink package](https://www.nuget.org/packages/Elastic.Serilog.Sinks/9.0.0)
 
 ### Prepare storage and credentials
 
@@ -17,7 +17,7 @@ docker info --format '{{.OSType}} {{.Architecture}}'
 docker compose version
 if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env -ErrorAction Stop }
 $dataRoot = 'D:/Docker/SampleTemplate'
-'redis', 'elasticsearch' | ForEach-Object {
+'redis', 'elasticsearch9' | ForEach-Object {
     New-Item -ItemType Directory -Force -Path (Join-Path $dataRoot $_) | Out-Null
 }
 ```
@@ -47,9 +47,9 @@ In `.env`, set `ACCEPT_EULA=Y` after reviewing and accepting the SQL Server lice
 | --- | --- | --- |
 | SQL Server | `\\wsl.localhost\SampleTemplate\srv\sampletemplate\sqlserver` inside `D:/Docker/SampleTemplate/wsl/ext4.vhdx` | `/var/opt/mssql` |
 | Redis | `D:/Docker/SampleTemplate/redis` | `/data` |
-| Elasticsearch (`logging` profile) | `D:/Docker/SampleTemplate/elasticsearch` | `/usr/share/elasticsearch/data` |
+| Elasticsearch (`logging` profile) | `D:/Docker/SampleTemplate/elasticsearch9` | `/usr/share/elasticsearch/data` |
 
-`SAMPLE_DATA_ROOT` selects the parent of the Redis and Elasticsearch directories. `SQLSERVER_DATA_DIR` independently selects the SQL Server directory. From Windows use a single-quoted WSL UNC path with backslashes in `.env`. From Linux use an absolute path on ext4 or XFS visible to the daemon. For disposable tests, create fresh sources for both settings, use a unique `docker compose -p <project>` name and assign unused `SQLSERVER_PORT`, `REDIS_PORT` and `ELASTICSEARCH_PORT` values. Apply the same overrides to every command for that project. The default published ports are 1433, 6379 and 9200, all on `127.0.0.1`.
+`SAMPLE_DATA_ROOT` selects the parent of the Redis and Elasticsearch directories. Elasticsearch 9 uses a fresh directory alongside the 8.x directory. See the [step 16A transition notes](docs/step-16-api-and-logging.md#elasticsearch-migration-in-16a) for historical logs and rollback. `SQLSERVER_DATA_DIR` independently selects the SQL Server directory. From Windows use a single-quoted WSL UNC path with backslashes in `.env`. From Linux use an absolute path on ext4 or XFS visible to the daemon. For disposable tests, create fresh sources for both settings, use a unique `docker compose -p <project>` name and assign unused `SQLSERVER_PORT`, `REDIS_PORT` and `ELASTICSEARCH_PORT` values. Apply the same overrides to every command for that project. The default published ports are 1433, 6379 and 9200, all on `127.0.0.1`.
 
 ### Start and check the dependencies
 
@@ -61,7 +61,7 @@ docker compose exec -T sqlserver sh -ec 'export SQLCMDPASSWORD="$MSSQL_SA_PASSWO
 docker compose exec -T redis sh -ec 'export REDISCLI_AUTH="$REDIS_PASSWORD"; exec redis-cli -e PING'
 ```
 
-For Elasticsearch, set its password in `.env`, then use the following commands. The node serves authenticated HTTP on loopback for local development. Its health check waits for yellow or green. A single node can remain yellow when indices have replica shards. [Elastic Docker configuration and host requirements](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docker.html)
+For Elasticsearch, set its password in `.env`, then use the following commands. The node serves authenticated HTTP on loopback for local development. Its health check waits for yellow or green. A single node can remain yellow when indices have replica shards. [Elastic Docker configuration and host requirements](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-prod)
 
 ```powershell
 docker compose --profile logging config --quiet
@@ -69,7 +69,7 @@ docker compose --profile logging up -d --wait --wait-timeout 240
 docker compose --profile logging ps
 ```
 
-If a mount fails, check the selected Docker context, drive D, and the bind source paths. An error mentioning a missing `distro-services` socket calls for enabling WSL integration for `SampleTemplate`. For SQL Server permission errors, check the WSL directory's Linux ownership and mode. For Redis and Elasticsearch permission errors, check the Windows ACLs on their respective folders. If Elasticsearch reports a low `vm.max_map_count`, follow Elastic's instructions for the active Docker Desktop backend. [Docker Desktop WSL 2](https://docs.docker.com/desktop/features/wsl) · [SQL Server bind-mount permissions](https://learn.microsoft.com/en-us/sql/linux/containers/security?view=sql-server-linux-ver17) · [Elastic Docker host requirements](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docker.html)
+If a mount fails, check the selected Docker context, drive D, and the bind source paths. An error mentioning a missing `distro-services` socket calls for enabling WSL integration for `SampleTemplate`. For SQL Server permission errors, check the WSL directory's Linux ownership and mode. For Redis and Elasticsearch permission errors, check the Windows ACLs on their respective folders. If Elasticsearch reports a low `vm.max_map_count`, follow Elastic's instructions for the active Docker Desktop backend. [Docker Desktop WSL 2](https://docs.docker.com/desktop/features/wsl) · [SQL Server bind-mount permissions](https://learn.microsoft.com/en-us/sql/linux/containers/security?view=sql-server-linux-ver17) · [Elastic Docker host requirements](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-prod)
 
 ```powershell
 Test-Path -LiteralPath 'D:/Docker/SampleTemplate/wsl/ext4.vhdx' -PathType Leaf
@@ -91,7 +91,7 @@ An existing `D:/Docker/SampleTemplate/sqlserver` directory stays in place. The e
 
 ### Phase A storage verification
 
-Docker Desktop 4.103.0 with WSL 2 and Compose 5.8.1 was tested with a disposable project, a separate VHDX on drive D, fresh Windows bind directories, and loopback ports 31435, 36379 and 39200. Compose validated for both profiles. The default services started with `ELASTIC_PASSWORD` empty. SQL Server accepted an authenticated connection, Redis returned `PONG` with AOF enabled, and authenticated Elasticsearch cluster health reached green. The Windows API applied both EF Core migrations. Two `--bootstrap` runs left one `Admin` role and one `User` role. After all three containers were recreated, SQL retained its migrations, roles and test row, Redis retained its test key, and Elasticsearch retained its document and reached yellow health.
+Before step 16A, Docker Desktop 4.103.0 with WSL 2 and Compose 5.8.1 was tested with a disposable project, a separate VHDX on drive D, fresh Windows bind directories, and loopback ports 31435, 36379 and 39200. Compose validated for both profiles. The default services started with `ELASTIC_PASSWORD` empty. SQL Server accepted an authenticated connection, Redis returned `PONG` with AOF enabled, and authenticated Elasticsearch cluster health reached green. The Windows API applied both EF Core migrations. Two `--bootstrap` runs left one `Admin` role and one `User` role. After all three containers were recreated, SQL retained its migrations, roles and test row, Redis retained its test key, and Elasticsearch retained its document and reached yellow health.
 
 ### Configure and run the Windows API
 
@@ -127,19 +127,16 @@ Run the User Secrets setup once for each local environment. Rerunning it rotates
 
 `SiteSettings__RedisSettings__Password`, when nonempty, sets the Redis connection password and takes precedence over any `password=` option in `SiteSettings__RedisSettings__Connection`. The built-in in-memory cache is selected when `SiteSettings__RedisSettings__IsEnabled=false`.
 
-With the logging profile off, start the API with the checked-in Console sink and leave the Elasticsearch sink variables unset. To opt in, wait for Elasticsearch to be healthy, then set the following values in the API's PowerShell session. The Basic header is a credential, so keep it private. The `elastic` and `sa` credentials in these examples are for local development only. The community sink is archived and remains available pending the 16A migration. [Serilog Elasticsearch sink configuration](https://github.com/serilog-contrib/serilog-sinks-elasticsearch) · [Step 16 contracts and sink migration handoff](docs/step-16-api-and-logging.md)
+Console logging is active in both profiles. To add Elasticsearch, wait for the node to be healthy and set the variables below. For a fresh local node, use the Compose `elastic` account with `Bootstrap=true` for one API startup to install ECS templates. Stop the API and switch to the scoped writer described in the [step 16A setup](docs/step-16-api-and-logging.md#elasticsearch-migration-in-16a).
 
 ```powershell
 $elasticPort = 9200  # Match ELASTICSEARCH_PORT in .env
-$elasticPassword = Read-Host -MaskInput 'Local Elasticsearch password from .env'
-$elasticAuth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("elastic:${elasticPassword}"))
-$env:Serilog__Using__1 = 'Serilog.Sinks.Elasticsearch'
-$env:Serilog__WriteTo__1__Name = 'Elasticsearch'
-$env:Serilog__WriteTo__1__Args__nodeUris = "http://127.0.0.1:$elasticPort"
-$env:Serilog__WriteTo__1__Args__indexFormat = 'sample-ddd-local-{0:yyyy.MM.dd}'
-$env:Serilog__WriteTo__1__Args__autoRegisterTemplate = 'false'
-$env:Serilog__WriteTo__1__Args__connectionGlobalHeaders = "Authorization=Basic $elasticAuth"
-Remove-Variable elasticPassword, elasticAuth
+$env:Logging__Elasticsearch__Enabled = 'true'
+$env:Logging__Elasticsearch__Endpoint = "http://127.0.0.1:$elasticPort"
+$env:Logging__Elasticsearch__Namespace = 'local'
+$env:Logging__Elasticsearch__Bootstrap = 'true'
+$env:Logging__Elasticsearch__Username = 'elastic'
+$env:Logging__Elasticsearch__Password = Read-Host -MaskInput 'Local Elasticsearch password from .env'
 ```
 
 Run migrations and role bootstrap once the dependency checks pass. Confirm the connection targets your local development database before applying migrations. Run the API after both commands succeed.
@@ -225,7 +222,7 @@ Populate the following environment variables from the deployment secret store or
 | `SiteSettings__IdentitySettings__PasswordRequiredLength`, `SiteSettings__LoginUrl` | Positive Identity password length and relative API login URL |
 | `SiteSettings__RedisSettings__IsEnabled`, `SiteSettings__RedisSettings__Connection`, `SiteSettings__RedisSettings__Password` | Optional Redis enable flag, connection configuration and password. Supply any Redis credentials through the secret store. |
 
-JWT keys and the SQL connection string have empty placeholders in the checked-in settings. Cluster logging uses the Console sink by default. To opt in to Elasticsearch, configure `Serilog__Using__1=Serilog.Sinks.Elasticsearch`, `Serilog__WriteTo__1__Name=Elasticsearch`, `Serilog__WriteTo__1__Args__nodeUris=<https-endpoint>` and `Serilog__WriteTo__1__Args__autoRegisterTemplate=false`. If Basic authentication is required, inject `Serilog__WriteTo__1__Args__connectionGlobalHeaders` from the secret store in the form `Authorization=Basic <base64-credentials>`. Provision the logging template separately.
+JWT keys and the SQL connection string have empty placeholders in the checked-in settings. Cluster logging uses the Console sink by default. To opt in to Elasticsearch, provision the ECS template and data stream as a separate deployment task. Set `Logging__Elasticsearch__Enabled=true`, `Logging__Elasticsearch__Endpoint=<https-origin>` and `Logging__Elasticsearch__Namespace=<environment>`. Inject `Logging__Elasticsearch__ApiKey` from the secret store as the encoded API key. Keep `Logging__Elasticsearch__Bootstrap` off for the runtime writer. [Step 16A setup](docs/step-16-api-and-logging.md#elasticsearch-migration-in-16a)
 
 From the published API directory, run the applicable commands as separate jobs. Each provisioning command takes one argument and exits without serving HTTP. Use a migration identity with schema permissions, a bootstrap identity with account and role data permissions, and a runtime identity with only the permissions the API needs. Run one migration job at a time against the target database. [EF Core migration deployment guidance](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying)
 

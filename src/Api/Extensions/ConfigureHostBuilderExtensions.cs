@@ -9,6 +9,7 @@ public static class ConfigureHostBuilderExtensions
         host.UseSerilog((context, configuration) =>
         {
             configuration.ReadFrom.Configuration(context.Configuration);
+            configuration.AddElasticsearchSink(context.Configuration);
         });
     }
 }
