@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Api.Filters;
 using Application.Abstractions;
@@ -22,6 +23,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
@@ -135,6 +137,29 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(1, _sql.Snapshot.Permission - sqlBefore.Permission);
         Assert.Equal(0, await RedisScriptCalls() - redisBefore);
+    }
+
+    [PermissionServicesFact]
+    public async Task Legacy_permission_entry_cannot_grant_access_with_active_cache_enabled()
+    {
+        var distributedCache = _first.Services.GetRequiredService<IDistributedCache>();
+        var key = LegacyCacheKeys.ClaimsKey(WeatherClaim.Type, _userId);
+        var legacyGrant = JsonSerializer.Serialize(new[]
+        {
+            new ClaimDto { ClaimType = WeatherClaim.Type, ClaimValue = WeatherClaim.Value }
+        });
+        await distributedCache.SetStringAsync(key, legacyGrant,
+            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });
+
+        var before = _sql.Snapshot.Permission;
+        await Check(_client, HttpStatusCode.Forbidden);
+        Assert.Equal(1, _sql.Snapshot.Permission - before);
+
+        var redisBefore = await RedisScriptCalls();
+        await Check(_other, HttpStatusCode.Forbidden);
+        Assert.Equal(1, _sql.Snapshot.Permission - before);
+        Assert.Equal(1, await RedisScriptCalls() - redisBefore);
+        Assert.Equal(legacyGrant, await distributedCache.GetStringAsync(key));
     }
 
     [PermissionServicesFact]

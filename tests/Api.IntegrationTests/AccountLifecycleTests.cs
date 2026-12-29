@@ -218,7 +218,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         // A legacy entry must never authorize a request after a database permission is removed.
         var cache = host.Services.GetRequiredService<IDistributedCache>();
-        var cacheKey = CacheKeys.ClaimsKey(ConstantClaim.Permission, user.Id);
+        var cacheKey = LegacyCacheKeys.ClaimsKey(ConstantClaim.Permission, user.Id);
         var cachedClaim = JsonSerializer.Serialize(new[] { new ClaimDto { ClaimType = claim.Type, ClaimValue = claim.Value } });
         await cache.SetStringAsync(cacheKey, cachedClaim,
             new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1) });

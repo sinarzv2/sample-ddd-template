@@ -52,7 +52,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
 
     private readonly Lazy<Task<ConnectionMultiplexer>> _connection;
     private readonly ILogger<RedisPermissionCache> _logger;
-    private readonly string _prefix;
+    private readonly PermissionCacheKeys _keys;
     private readonly long _ttlMs;
     private readonly long _leaseMs;
 
@@ -60,20 +60,16 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         string environment, TimeSpan ttl, ILogger<RedisPermissionCache> logger)
     {
         _connection = new(() => ConnectionMultiplexer.ConnectAsync(redis));
-        _prefix = $"permissions:v1:{{{Uri.EscapeDataString(instance)}|{Uri.EscapeDataString(application)}|{Uri.EscapeDataString(environment)}}}";
+        _keys = new(instance, application, environment);
         _ttlMs = (long)ttl.TotalMilliseconds;
         _leaseMs = Math.Min(5000, _ttlMs);
         _logger = logger;
     }
 
-    private RedisKey SharedGeneration => $"{_prefix}:generation";
-    private RedisKey UserGeneration(Guid userId) => $"{_prefix}:user:{userId:N}:generation";
-
     public async Task<PermissionSnapshot?> GetAsync(Guid userId, string claimType,
         Func<CancellationToken, Task<string[]?>> load, CancellationToken cancellationToken)
     {
-        var permissionKey = $"{_prefix}:user:{userId:N}:claims:{Uri.EscapeDataString(claimType)}";
-        RedisKey[] keys = { SharedGeneration, UserGeneration(userId), permissionKey, $"{permissionKey}:lease" };
+        var keys = _keys.ScriptKeys(userId, claimType);
         var wait = Stopwatch.StartNew();
 
         try
@@ -153,7 +149,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         try
         {
             var db = (await _connection.Value.ConfigureAwait(false)).GetDatabase();
-            var keys = allUsers ? new[] { SharedGeneration } : userIds.Select(UserGeneration).ToArray();
+            var keys = allUsers ? new[] { _keys.SharedGeneration } : userIds.Select(_keys.UserGeneration).ToArray();
             await db.KeyDeleteAsync(keys).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is RedisException or RedisTimeoutException)

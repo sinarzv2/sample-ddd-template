@@ -269,7 +269,13 @@ If Redis invalidation fails after SQL commits, the API logs an error and the con
 DEL permissions:v1:{SampleTemplate_|Api|Production}:generation
 ```
 
-Use the namespace prefix values for your deployment. Each component between the braces is URI-escaped. During rollout, enable invalidation on all Identity writers sharing the cache before relying on notifications. Invalidate the generation when lowering the TTL so snapshots created with the earlier lifetime are discarded. Keep actions that require immediate revocation on fresh SQL authorization.
+For a write affecting a single known user, delete that user's generation after SQL commits. Format the user ID as 32 lowercase hexadecimal digits without hyphens:
+
+```text
+DEL permissions:v1:{SampleTemplate_|Api|Production}:user:00112233445566778899aabbccddeeff:generation
+```
+
+Use the namespace prefix values for your deployment. URI-escape the instance, application and environment separately, in that order. Keep the braces and pipe separators literal so keys in the namespace share a Redis Cluster hash slot. During rollout, enable invalidation on all Identity writers sharing the cache before relying on notifications. Invalidate the generation when lowering the TTL so snapshots created with the earlier lifetime are discarded. Keep actions that require immediate revocation on fresh SQL authorization.
 
 ### Permission cache verification
 
@@ -280,7 +286,7 @@ Use the namespace prefix values for your deployment. Each component between the 
 `PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. Point `PERMISSION_TEST_SQL` at a disposable SQL Server using a connection string with database creation and removal rights and `PERMISSION_TEST_REDIS` at a dedicated disposable Redis instance whose default user can modify ACLs. Set `PERMISSION_TEST_REDIS_CONTAINER` to that Redis container's Docker name for the outage test. The test pauses Redis and injects a simulated SQL permission-read failure. Run the suite in isolation because it reads server-wide Redis command statistics and temporarily changes the default user's ACL.
 
 ```powershell
-dotnet test tests/Api.IntegrationTests -c Release --filter FullyQualifiedName~PermissionCacheTests --logger 'console;verbosity=detailed'
+dotnet test tests/Api.IntegrationTests -c Release --filter 'FullyQualifiedName~PermissionCacheTests|FullyQualifiedName~PermissionCacheKeysTests' --logger 'console;verbosity=detailed'
 ```
 
 The test output prints EF permission SQL and other EF SQL separately, hit rate and in-process HTTP timing for 100 checks after warm-up.
