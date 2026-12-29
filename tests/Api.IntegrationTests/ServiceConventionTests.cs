@@ -2,12 +2,14 @@ using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
 using Api.Extensions;
+using Autofac.Extensions.DependencyInjection;
 using Application;
 using Application.Abstractions;
 using Application.Abstractions.Messaging;
 using Application.Accounts.Register;
 using Application.Accounts.GetClaims;
 using Application.Messaging;
+using Application.Registration;
 using Common.Resources.Messages;
 using Domain.Aggregates.Identity.Events;
 using FluentValidation;
@@ -25,11 +27,121 @@ using Microsoft.Extensions.Hosting;
 using Moq;
 using Scrutor;
 using Xunit;
+using ApplicationRegistration = Application.DependencyInjection;
 
 namespace Api.IntegrationTests;
 
 public sealed class ServiceConventionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Discovers_an_internal_application_alias_and_keeps_regular_services_interface_only(bool useAutofac)
+    {
+        var fixture = CreateApplicationFixture();
+        var implementation = AddClass(fixture, "NewService", typeof(INewService), typeof(IUnmarkedService),
+            typeof(IApplicationSelfAndInterfaceScopedService));
+        var interfaceOnly = AddClass(fixture, "InterfaceOnlyService", typeof(IInterfaceOnlyService),
+            typeof(IUnmarkedService), typeof(IApplicationScopedService));
+        var services = new ServiceCollection();
+
+        ApplicationRegistration.AddServiceConventions(services, fixture.Assembly);
+
+        Assert.True(implementation.IsNotPublic);
+        Assert.Equal(3, services.Count);
+        Assert.All(services, descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
+        Assert.Equal(implementation, Assert.Single(services, entry => entry.ServiceType == implementation)
+            .ImplementationType);
+        Assert.NotNull(Assert.Single(services, entry => entry.ServiceType == typeof(INewService))
+            .ImplementationFactory);
+        Assert.Equal(interfaceOnly, Assert.Single(services, entry => entry.ServiceType == typeof(IInterfaceOnlyService))
+            .ImplementationType);
+
+        var factory = new AutofacServiceProviderFactory();
+        var provider = useAutofac
+            ? factory.CreateServiceProvider(factory.CreateBuilder(services))
+            : services.BuildServiceProvider(validateScopes: true);
+        using var providerLifetime = (IDisposable)provider;
+        using var first = provider.CreateScope();
+        using var second = provider.CreateScope();
+        var firstAlias = Assert.Single(first.ServiceProvider.GetServices<INewService>());
+        var secondAlias = Assert.Single(second.ServiceProvider.GetServices<INewService>());
+        Assert.Same(firstAlias, first.ServiceProvider.GetRequiredService(implementation));
+        Assert.Same(firstAlias, first.ServiceProvider.GetRequiredService<INewService>());
+        Assert.Same(secondAlias, second.ServiceProvider.GetRequiredService(implementation));
+        Assert.NotSame(firstAlias, secondAlias);
+        Assert.IsType(interfaceOnly, first.ServiceProvider.GetRequiredService<IInterfaceOnlyService>());
+        Assert.Null(first.ServiceProvider.GetService(interfaceOnly));
+        Assert.Empty(first.ServiceProvider.GetServices<IApplicationSelfAndInterfaceScopedService>());
+        Assert.Empty(first.ServiceProvider.GetServices<IApplicationScopedService>());
+        Assert.Empty(first.ServiceProvider.GetServices<IUnmarkedService>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rejects_application_alias_services_with_conflicting_markers(bool useDomainEventsMarker)
+    {
+        var fixture = CreateApplicationFixture();
+        var implementation = AddClass(fixture, "NewService", typeof(INewService),
+            typeof(IApplicationSelfAndInterfaceScopedService),
+            useDomainEventsMarker ? typeof(IDomainEventsScopedService) : typeof(IApplicationScopedService));
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ApplicationRegistration.AddServiceConventions(new ServiceCollection(), fixture.Assembly));
+
+        Assert.Equal(string.Format(CultureInfo.CurrentCulture, Diagnostics.ServiceRequiresSingleMarker,
+            implementation.FullName), error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rejects_application_alias_services_with_missing_or_ambiguous_contracts(bool ambiguous)
+    {
+        var fixture = CreateApplicationFixture();
+        var implementation = ambiguous
+            ? AddClass(fixture, "NewService", typeof(INewService), typeof(OtherContracts.INewService),
+                typeof(IApplicationSelfAndInterfaceScopedService))
+            : AddClass(fixture, "NonmatchingName", typeof(INewService), typeof(IApplicationSelfAndInterfaceScopedService));
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ApplicationRegistration.AddServiceConventions(new ServiceCollection(), fixture.Assembly));
+
+        Assert.Equal(string.Format(CultureInfo.CurrentCulture, Diagnostics.ServiceRequiresMatchingInterface,
+            implementation.FullName, ambiguous ? "INewService" : "INonmatchingName"), error.Message);
+    }
+
+    [Fact]
+    public void Rejects_open_generic_application_alias_services()
+    {
+        var fixture = CreateApplicationFixture();
+        var builder = fixture.DefineType("OpenService`1", TypeAttributes.NotPublic | TypeAttributes.Sealed,
+            typeof(object), [typeof(IApplicationSelfAndInterfaceScopedService)]);
+        builder.DefineGenericParameters("T");
+        var implementation = builder.CreateType();
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ApplicationRegistration.AddServiceConventions(new ServiceCollection(), fixture.Assembly));
+
+        Assert.Equal(string.Format(CultureInfo.CurrentCulture, Diagnostics.ServiceRequiresClosedType,
+            implementation.FullName), error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rejects_duplicate_application_alias_contracts(bool useInterfaceOnlyMarker)
+    {
+        var fixture = CreateApplicationFixture();
+        AddClass(fixture, "First.NewService", typeof(INewService), typeof(IApplicationSelfAndInterfaceScopedService));
+        AddClass(fixture, "Second.NewService", typeof(INewService),
+            useInterfaceOnlyMarker ? typeof(IApplicationScopedService) : typeof(IApplicationSelfAndInterfaceScopedService));
+
+        Assert.Throws<DuplicateTypeRegistrationException>(() =>
+            ApplicationRegistration.AddServiceConventions(new ServiceCollection(), fixture.Assembly));
+    }
+
     [Fact]
     public void Discovers_a_new_internal_service_without_changing_the_scan()
     {
@@ -209,11 +321,17 @@ public sealed class ServiceConventionTests
         .DefineDynamicAssembly(new AssemblyName("ServiceConventionFixture"), AssemblyBuilderAccess.Run)
         .DefineDynamicModule("Services");
 
+    // Use the test assembly's friend identity so fixtures can implement Application's internal markers.
+    private static ModuleBuilder CreateApplicationFixture() => AssemblyBuilder
+        .DefineDynamicAssembly(typeof(ServiceConventionTests).Assembly.GetName(), AssemblyBuilderAccess.Run)
+        .DefineDynamicModule("ApplicationServices");
+
     private static Type AddClass(ModuleBuilder fixture, string name, params Type[] interfaces) =>
         fixture.DefineType(name, TypeAttributes.NotPublic | TypeAttributes.Sealed, typeof(object), interfaces)
             .CreateType();
 
     public interface INewService;
+    public interface IInterfaceOnlyService;
     public interface IUnmarkedService;
 
     public static class OtherContracts

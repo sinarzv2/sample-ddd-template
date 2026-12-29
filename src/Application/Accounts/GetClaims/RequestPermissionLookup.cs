@@ -4,7 +4,7 @@ using Application.Registration;
 
 namespace Application.Accounts.GetClaims;
 
-public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplicationScopedService
+public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplicationSelfAndInterfaceScopedService
 {
     private readonly IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>> _claimsHandler;
     private readonly IEffectivePermissionCache? _cache;

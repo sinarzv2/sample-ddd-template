@@ -12,6 +12,7 @@
 	</ItemGroup>
 	<ItemGroup>
 		<ProjectReference Include="..\Domain\Domain.csproj" />
+		<InternalsVisibleTo Include="Api.IntegrationTests" />
 		<InternalsVisibleTo Include="Application.Tests" />
 	</ItemGroup>
 
