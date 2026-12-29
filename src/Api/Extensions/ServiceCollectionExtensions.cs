@@ -6,9 +6,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
-using System.Reflection;
 using System.Text;
-using Asp.Versioning;
 using Scrutor;
 
 namespace Api.Extensions;
@@ -74,7 +72,7 @@ public static class ServiceCollectionExtensions
             {
                 Version = "v2",
                 Title = "Version 2",
-                Description = "V2 is the default for unversioned /api routes. The documented /api/v2 routes pin the contract. Authorize with a bearer token or obtain one through the V1 form login."
+                Description = "Use /api/v2 or add api-version=2 to /api routes without a version segment. Authorize with a bearer token or obtain one through the V1 form login."
             });
 
             options.IgnoreObsoleteActions();
@@ -111,21 +109,11 @@ public static class ServiceCollectionExtensions
             options.OperationFilter<ApiErrorResponses>();
             options.SchemaFilter<FluentResultSchema>();
 
-            options.DocumentFilter<SetVersionInPaths>();
-
-
             options.DocInclusionPredicate((docName, apiDesc) =>
             {
-                // Publish canonical versioned URLs. The default-version aliases use the same operations.
-                if (apiDesc.RelativePath?.StartsWith("api/v{version}", StringComparison.OrdinalIgnoreCase) != true ||
-                    !apiDesc.TryGetMethodInfo(out MethodInfo methodInfo))
-                    return false;
-
-                var versions = methodInfo?.DeclaringType?
-                    .GetCustomAttributes<ApiVersionAttribute>(true)
-                    .SelectMany(attr => attr.Versions);
-
-                return (versions ?? Array.Empty<ApiVersion>()).Any(v => $"v{v}" == docName);
+                // Publish canonical URLs for the version described by this document.
+                return apiDesc.GroupName == docName &&
+                    apiDesc.RelativePath?.StartsWith($"api/{docName}/", StringComparison.OrdinalIgnoreCase) == true;
             });
         });
     }

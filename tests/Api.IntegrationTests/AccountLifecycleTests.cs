@@ -90,9 +90,9 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/api/v2")]
-    [InlineData("/api")]
-    public async Task V2_http_lifecycle_uses_the_same_handlers_and_returns_envelopes(string prefix)
+    [InlineData("/api/v2", "")]
+    [InlineData("/api", "?api-version=2")]
+    public async Task V2_http_lifecycle_uses_the_same_handlers_and_returns_envelopes(string prefix, string versionQuery)
     {
         using var host = WithDatabase(_factory);
         using var client = ApiV2ContractTests.CreateLoopbackClient(host);
@@ -103,21 +103,22 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.True((await roles.AddClaimAsync(role, new Claim(ConstantClaim.Permission, "Account.Revoke"))).Succeeded);
         Assert.True((await roles.AddClaimAsync(role, new Claim(ConstantClaim.Permission, "WeatherForecast.Get"))).Succeeded);
 
-        var account = prefix + "/account";
-        using var registration = await client.PostAsJsonAsync(account + "/register", Register());
+        string AccountPath(string action) => $"{prefix}/account/{action}{versionQuery}";
+        var weatherPath = $"{prefix}/weatherforecast{versionQuery}";
+        using var registration = await client.PostAsJsonAsync(AccountPath("register"), Register());
         await ApiV2ContractTests.ReadEnvelope(registration, HttpStatusCode.OK);
 
-        using var invalidLogin = await client.PostAsJsonAsync(account + "/login", Login(NewPassword));
+        using var invalidLogin = await client.PostAsJsonAsync(AccountPath("login"), Login(NewPassword));
         await ApiV2ContractTests.ReadEnvelope(invalidLogin, HttpStatusCode.BadRequest, Errors.InvalidUsernameOrPassword);
-        using var login = await client.PostAsJsonAsync(account + "/login", Login(OldPassword));
+        using var login = await client.PostAsJsonAsync(AccountPath("login"), Login(OldPassword));
         var token = ApiV2ContractTests.ReadToken(await ApiV2ContractTests.ReadEnvelope(login, HttpStatusCode.OK, hasData: true));
 
-        using var anonymousWeather = await client.GetAsync(prefix + "/weatherforecast");
+        using var anonymousWeather = await client.GetAsync(weatherPath);
         await ApiV2ContractTests.ReadEnvelope(anonymousWeather, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn);
         Assert.Equal("Bearer", Assert.Single(anonymousWeather.Headers.WwwAuthenticate).Scheme);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
-        using var weather = await client.GetAsync(prefix + "/weatherforecast");
+        using var weather = await client.GetAsync(weatherPath);
         var forecast = await ApiV2ContractTests.ReadEnvelope(weather, HttpStatusCode.OK, hasData: true);
         Assert.Equal(5, forecast.GetArrayLength());
         Assert.All(forecast.EnumerateArray(), entry => Assert.True(entry.TryGetProperty("temperatureC", out _)));
@@ -125,27 +126,27 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, legacyWeather.StatusCode);
         Assert.Equal(5, (await legacyWeather.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength());
 
-        using var refresh = await client.PostAsJsonAsync(account + "/refresh", Refresh(token));
+        using var refresh = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(token));
         var rotated = ApiV2ContractTests.ReadToken(await ApiV2ContractTests.ReadEnvelope(refresh, HttpStatusCode.OK, hasData: true));
         Assert.True(rotated.RefreshToken != token.RefreshToken);
-        using var replay = await client.PostAsJsonAsync(account + "/refresh", Refresh(token));
+        using var replay = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(token));
         await ApiV2ContractTests.ReadEnvelope(replay, HttpStatusCode.BadRequest, Errors.InvalidRefreshToken);
 
-        using var unknownUser = await client.PostAsync(account + $"/revoke/{Guid.NewGuid()}", null);
+        using var unknownUser = await client.PostAsync(AccountPath($"revoke/{Guid.NewGuid()}"), null);
         await ApiV2ContractTests.ReadEnvelope(unknownUser, HttpStatusCode.BadRequest, Errors.UserNotFound);
         var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>().FindByNameAsync(UserName);
         Assert.NotNull(user);
-        using var revoke = await client.PostAsync(account + $"/revoke/{user.Id}", null);
+        using var revoke = await client.PostAsync(AccountPath($"revoke/{user.Id}"), null);
         await ApiV2ContractTests.ReadEnvelope(revoke, HttpStatusCode.OK);
-        using var revokedRefresh = await client.PostAsJsonAsync(account + "/refresh", Refresh(rotated));
+        using var revokedRefresh = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(rotated));
         await ApiV2ContractTests.ReadEnvelope(revokedRefresh, HttpStatusCode.BadRequest, Errors.InvalidRefreshToken);
 
-        using var invalidChange = await client.PostAsJsonAsync(account + "/changepassword", new ChangePasswordCommand
+        using var invalidChange = await client.PostAsJsonAsync(AccountPath("changepassword"), new ChangePasswordCommand
         {
             CurrentPassword = NewPassword, NewPassword = OldPassword, ConfirmNewPassword = OldPassword
         });
         await ApiV2ContractTests.ReadEnvelope(invalidChange, HttpStatusCode.BadRequest, Errors.InvalidCurrentPassword);
-        using var changed = await client.PostAsJsonAsync(account + "/changepassword", new ChangePasswordCommand
+        using var changed = await client.PostAsJsonAsync(AccountPath("changepassword"), new ChangePasswordCommand
         {
             CurrentPassword = OldPassword, NewPassword = NewPassword, ConfirmNewPassword = NewPassword
         });

@@ -3,6 +3,7 @@
 | Package | Stable version |
 | --- | --- |
 | Asp.Versioning.Mvc | 10.2.1 |
+| Asp.Versioning.Mvc.ApiExplorer (step 16E) | 10.2.1 |
 | Swashbuckle.AspNetCore and Annotations | 11.0.1 |
 | Serilog.AspNetCore and Serilog.Settings.Configuration | 11.0.1 |
 | Serilog.Sinks.Console | 6.1.2 |
@@ -11,8 +12,8 @@
 
 Swagger continues to emit OpenAPI 3.0 at `/swagger/v1/swagger.json` and
 `/swagger/v2/swagger.json`. The UI opens V2 by default. Both documents use
-explicit versioned operation paths. Requests to unversioned `/api` routes
-default to V2 when no version is supplied.
+explicit versioned operation paths. Requests to `/api` routes without a
+version segment must supply `api-version` in the query string.
 
 The Swagger `Bearer` scheme uses the OAuth password form against
 `SiteSettings:LoginUrl`, which defaults to `/api/v1/account/login`. V1 login
@@ -22,6 +23,18 @@ required by this flow. V2 login accepts JSON and wraps its token. The
 `Authorization: Bearer <token>`. The documents advertise them as alternatives
 on change password, revoke and weather operations. Register, login and refresh
 are public operations.
+
+## Versioning compatibility in 16E
+
+The API reads versions from both the URL segment and the `api-version` query
+parameter. Conflicting values return HTTP 400 with the localized ambiguity
+error. Swagger uses versioned API Explorer groups and lists only the six
+canonical operations for each version.
+
+Requests that omit both version sources return HTTP 400 with the localized
+version-required error. A malformed URL version segment returns HTTP 404
+with the localized route-not-found error. `POST /api/v2/account/login` and
+`POST /api/account/login?api-version=2` both select the V2 JSON login contract.
 
 ## V2 response schemas from 14B
 

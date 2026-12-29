@@ -311,7 +311,7 @@ Roll back the schema and application together. The down migration recreates the 
 
 ## API V2 and migration from V1
 
-V2 is the default for new requests to `/api/account/…` and `/api/weatherforecast`. Use `/api/v2/…` to pin the V2 contract. Existing clients can keep calling `/api/v1/…` for their current success formats. Swagger opens V2 by default and offers both versioned descriptions.
+Use `/api/v2/…` or add `?api-version=2` to `/api/account/…` and `/api/weatherforecast` to select V2. Requests to those routes without a version return HTTP 400. Existing clients can keep calling `/api/v1/…` for their current success formats. Swagger opens V2 by default and offers both versioned descriptions.
 
 | Method and route after `/api/v{version}` | V1 success | V2 success |
 | --- | --- | --- |

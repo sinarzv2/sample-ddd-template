@@ -1,4 +1,5 @@
 using Application.Accounts.GetClaims;
+using Asp.Versioning;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Net;
@@ -570,6 +571,8 @@ public sealed class PermissionServicesFactAttribute : FactAttribute
     }
 }
 
+[ApiController]
+[ApiVersionNeutral]
 [Route("permission-test/two-filters")]
 public sealed class PermissionTestController : ControllerBase
 {

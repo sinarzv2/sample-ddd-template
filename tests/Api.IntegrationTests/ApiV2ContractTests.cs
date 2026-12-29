@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Application.Accounts.Dtos;
 using Application.Accounts.Login;
+using Asp.Versioning;
 using Common.Resources.Messages;
 using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Authentication;
@@ -49,6 +50,8 @@ public sealed class ApiV2ContractTests
         await ReadEnvelope(media, HttpStatusCode.UnsupportedMediaType, Errors.UnsupportedMediaType);
         using var conflicting = await client.PostAsJsonAsync("/api/v2/account/login?api-version=1", new { });
         await ReadEnvelope(conflicting, HttpStatusCode.BadRequest, Errors.AmbiguousApiVersion);
+        using var unspecified = await client.GetAsync("/api/weatherforecast");
+        await ReadEnvelope(unspecified, HttpStatusCode.BadRequest, Errors.ApiVersionRequired);
 
         using var challenge = await client.PostAsync("/api/v2/account/changepassword", null);
         await ReadEnvelope(challenge, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn);
@@ -113,10 +116,10 @@ public sealed class ApiV2ContractTests
     }
 
     [Theory]
-    [InlineData("/api/account/login")]
     [InlineData("/api/v2/account/login")]
     [InlineData("/api/account/login?api-version=2.0")]
-    public async Task Default_and_explicit_v2_routes_accept_json_and_return_the_v2_envelope(string path)
+    [InlineData("/api/v2/account/login?api-version=2")]
+    public async Task Explicit_v2_requests_accept_json_and_return_the_v2_envelope(string path)
     {
         var result = new FluentResult<TokenDto>();
         result.SetData(new TokenDto("disposable-access", 60) { RefreshToken = "disposable-refresh" });
@@ -135,6 +138,23 @@ public sealed class ApiV2ContractTests
     }
 
     [Theory]
+    [InlineData("/api/account/login", HttpStatusCode.BadRequest, nameof(Errors.ApiVersionRequired))]
+    [InlineData("/api/account/login?api-version=1&api-version=2", HttpStatusCode.BadRequest, nameof(Errors.AmbiguousApiVersion))]
+    [InlineData("/api/account/login?api-version=1", HttpStatusCode.BadRequest, nameof(Errors.UnsupportedApiVersion))]
+    [InlineData("/api/account/login?api-version=3", HttpStatusCode.BadRequest, nameof(Errors.UnsupportedApiVersion))]
+    [InlineData("/api/v3/account/login", HttpStatusCode.NotFound, nameof(Errors.RouteNotFound))]
+    [InlineData("/api/account/login?api-version=invalid", HttpStatusCode.BadRequest, nameof(Errors.InvalidApiVersion))]
+    [InlineData("/api/vinvalid/account/login", HttpStatusCode.NotFound, nameof(Errors.RouteNotFound))]
+    [InlineData("/api/vinvalid/account/login?api-version=2", HttpStatusCode.NotFound, nameof(Errors.RouteNotFound))]
+    public async Task Rejected_versions_keep_localized_errors(string path, HttpStatusCode status, string error)
+    {
+        using var factory = new TestingApiFactory("Production");
+        using var client = CreateLoopbackClient(factory);
+        using var response = await client.PostAsJsonAsync(path, new { });
+        await ReadEnvelope(response, status, Errors.ResourceManager.GetString(error));
+    }
+
+    [Theory]
     [InlineData("v1")]
     [InlineData("v2")]
     public async Task OpenApi_matches_the_versioned_success_error_and_oauth_contracts(string version)
@@ -149,14 +169,20 @@ public sealed class ApiV2ContractTests
         Assert.Equal(version, root.GetProperty("info").GetProperty("version").GetString());
         Assert.False(root.TryGetProperty("security", out _));
         var paths = root.GetProperty("paths");
-        Assert.Equal(6, paths.EnumerateObject().Count());
         var account = $"/api/{version}/account";
+        AssertKeys(paths, $"/api/{version}/weatherforecast", account + "/login", account + "/refresh",
+            account + "/register", account + "/changepassword", account + "/revoke/{userid}");
+        AssertKeys(paths.GetProperty($"/api/{version}/weatherforecast"), "get");
+        foreach (var path in paths.EnumerateObject().Where(path => path.Name.StartsWith(account + "/", StringComparison.Ordinal)))
+            AssertKeys(path.Value, "post");
         var weather = paths.GetProperty($"/api/{version}/weatherforecast").GetProperty("get");
         var login = paths.GetProperty(account + "/login").GetProperty("post");
         var refresh = paths.GetProperty(account + "/refresh").GetProperty("post");
         var register = paths.GetProperty(account + "/register").GetProperty("post");
         var changePassword = paths.GetProperty(account + "/changepassword").GetProperty("post");
         var revoke = paths.GetProperty(account + "/revoke/{userid}").GetProperty("post");
+        foreach (var operation in new[] { weather, login, refresh, register, changePassword })
+            Assert.False(operation.TryGetProperty("parameters", out _));
         var v2 = version == "v2";
 
         foreach (var operation in new[] { login, refresh, register })
@@ -287,6 +313,8 @@ public sealed class ApiV2ContractTests
     }
 }
 
+[ApiController]
+[ApiVersionNeutral]
 [ApiExplorerSettings(IgnoreApi = true)]
 [Route("api/contract-probe")]
 public sealed class ContractProbeController : ControllerBase
@@ -297,7 +325,7 @@ public sealed class ContractProbeController : ControllerBase
         Problem("disposable-marker", statusCode: StatusCodes.Status409Conflict);
 
     [HttpGet("status/{status}")]
-    public IActionResult EmptyStatus(int status) => new EmptyStatusResult(status);
+    public IActionResult EmptyStatus([FromRoute] int status) => new EmptyStatusResult(status);
 
     private sealed class EmptyStatusResult(int status) : IActionResult
     {

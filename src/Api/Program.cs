@@ -62,8 +62,6 @@ builder.Services.Configure<RequestLocalizationOptions>(options => options
     .AddSupportedCultures("fa-IR", "en-US")
     .AddSupportedUICultures("fa-IR", "en-US"));
 
-builder.Services.AddEndpointsApiExplorer();
-
 builder.Services.AddJwtAuthentication(siteSettings.JwtSettings);
 
 builder.Services.AddSwagger(siteSettings);
@@ -71,8 +69,12 @@ builder.Services.AddSwagger(siteSettings);
 builder.Services.AddApiVersioning(options =>
 {
     options.DefaultApiVersion = new ApiVersion(2);
-    options.AssumeDefaultVersionWhenUnspecified = true;
-}).AddMvc();
+    options.ApiVersionReader = ApiVersionReader.Combine(new QueryStringApiVersionReader(), new UrlSegmentApiVersionReader());
+}).AddMvc().AddApiExplorer(options =>
+{
+    options.GroupNameFormat = "'v'VVV";
+    options.SubstituteApiVersionInUrl = true;
+});
 // Install after versioning registers its writers and before the default writers can handle a response.
 builder.Services.Insert(0, ServiceDescriptor.Singleton<IProblemDetailsWriter, ApiVersionProblemDetailsWriter>());
 
