@@ -62,7 +62,10 @@ public sealed class PermissionCacheTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _redis = await ConnectionMultiplexer.ConnectAsync(RedisEndpoint);
+        // The fixture uses INFO command statistics and ACL changes on the disposable server.
+        var adminOptions = ConfigurationOptions.Parse(RedisEndpoint);
+        adminOptions.AllowAdmin = true;
+        _redis = await ConnectionMultiplexer.ConnectAsync(adminOptions);
         _first = CreateHost();
         _second = CreateHost();
         await using var scope = _first.Services.CreateAsyncScope();
@@ -315,7 +318,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 
     [PermissionServicesFact(needsDocker: true)]
-    public async Task Redis_outage_falls_back_to_sql_and_simulated_sql_failure_denies()
+    public async Task Redis_outage_falls_back_to_sql_denies_on_sql_failure_and_recovers()
     {
         await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
         await Check(_client, HttpStatusCode.OK);
@@ -338,6 +341,22 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         {
             await Docker("unpause");
         }
+
+        // The original host must resume serving permissions from Redis after the pause.
+        var recovery = Stopwatch.StartNew();
+        int permissionReads;
+        do
+        {
+            var before = _sql.Snapshot.Permission;
+            await Check(_client, HttpStatusCode.OK);
+            permissionReads = _sql.Snapshot.Permission - before;
+            if (permissionReads == 0)
+                break;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        } while (recovery.Elapsed < TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, permissionReads);
     }
 
     private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30, bool useTokenClaim = false)
