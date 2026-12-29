@@ -2,4 +2,4 @@ namespace Application.Registration;
 
 internal interface IApplicationScopedService;
 
-internal interface IDomainEventsTransientService;
+internal interface IDomainEventsScopedService;

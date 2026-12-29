@@ -17,7 +17,6 @@ using Infrastructure.Permissions;
 using Infrastructure.Persistence;
 using Infrastructure.Registration;
 using Infrastructure.Seeding;
-using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -171,7 +170,7 @@ public sealed class ServiceConventionTests
         var scoped = scope.ServiceProvider;
         Assert.Single(scoped.GetServices<ICurrentUser>());
         Assert.Single(scoped.GetServices<IDomainEventPublisher>());
-        Assert.Single(scoped.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>());
+        Assert.Single(scoped.GetServices<IDomainEventHandler<UserPasswordChangedEvent>>());
         Assert.Single(scoped.GetServices<RoleDataInitializer>());
         Assert.Single(scoped.GetServices<UserDataInitializer>());
         Assert.Empty(scoped.GetServices<Infrastructure.Permissions.RequestPermissionLookup>());
@@ -180,8 +179,6 @@ public sealed class ServiceConventionTests
             [typeof(ICommandHandler<>), typeof(ICommandHandler<,>), typeof(IQueryHandler<>), typeof(IQueryHandler<,>)];
         Assert.DoesNotContain(services, descriptor => descriptor.ServiceType.IsGenericType &&
             requestHandlerContracts.Contains(descriptor.ServiceType.GetGenericTypeDefinition()));
-        Assert.Empty(scoped.GetServices<ISender>());
-        Assert.Empty(scoped.GetServices<IMediator>());
         Assert.Empty(scoped.GetServices<IValidator<RegisterUserCommand>>());
         var interceptors = scoped.GetRequiredService<DbContextOptions<ApplicationDbContext>>()
             .FindExtension<CoreOptionsExtension>()?.Interceptors;

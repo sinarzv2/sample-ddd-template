@@ -27,7 +27,6 @@ using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
 using Application.Messaging;
 using Application.Abstractions.Messaging;
-using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -78,7 +77,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
             services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(_connectionString)
                 .AddInterceptors(new SqliteTestFunctions(), _connections, _concurrentSaves, _permissionReadFailure));
-            services.AddSingleton<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>(_recorder);
+            services.AddSingleton<IDomainEventHandler<UserPasswordChangedEvent>>(_recorder);
         }));
 
     public async Task DisposeAsync()
@@ -672,16 +671,16 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         }
     }
 
-    private sealed class PasswordChangeRecorder : INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>
+    private sealed class PasswordChangeRecorder : IDomainEventHandler<UserPasswordChangedEvent>
     {
         public int Count { get; private set; }
         public UserPasswordChangedEvent? LastNotification { get; private set; }
         public Func<Task>? OnPublished { get; set; }
 
-        public Task Handle(DomainEventNotification<UserPasswordChangedEvent> notification, CancellationToken cancellationToken)
+        public Task HandleAsync(UserPasswordChangedEvent domainEvent, CancellationToken cancellationToken)
         {
             Count++;
-            LastNotification = notification.Event;
+            LastNotification = domainEvent;
             return OnPublished?.Invoke() ?? Task.CompletedTask;
         }
     }

@@ -19,9 +19,9 @@ The registration strategy rejects conflicts for the same request type. Scrutor
 applies one decorator to each registered handler. The decorator awaits
 FluentValidation with the caller's token, retains message order and exception
 type, and checks cancellation before validation and before invoking the handler.
-An empty validator collection permits a live request to proceed. MediatR's
-publisher and notification handlers support domain events in the API and CLI.
-The CLI composes only the domain event services from Application.
+An empty validator collection permits a live request to proceed. The CLI
+composes only the domain event services from Application. See
+[step 15K](step-15k-domain-events.md) for the current publisher and handlers.
 
 The HTTP contracts retain their existing bindings and response bodies. V1
 accepts form login and returns the token DTO for successful login, a result

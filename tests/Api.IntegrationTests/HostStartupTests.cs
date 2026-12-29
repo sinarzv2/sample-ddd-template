@@ -26,7 +26,6 @@ using Common.Resources.Messages;
 using Infrastructure.Core;
 using Infrastructure.Registration;
 using Infrastructure.Seeding;
-using MediatR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -250,13 +249,15 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     }
 
     [Fact]
-    public void Resolves_one_transient_domain_event_publisher_registration()
+    public void Resolves_one_domain_event_publisher_per_scope()
     {
         using var scope = _factory.Services.CreateScope();
+        using var otherScope = _factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         var publisher = Assert.Single(services.GetServices<IDomainEventPublisher>());
 
-        Assert.NotSame(publisher, services.GetRequiredService<IDomainEventPublisher>());
+        Assert.Same(publisher, services.GetRequiredService<IDomainEventPublisher>());
+        Assert.NotSame(publisher, otherScope.ServiceProvider.GetRequiredService<IDomainEventPublisher>());
         Assert.Null(services.GetService(publisher.GetType()));
     }
 
@@ -283,16 +284,16 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     }
 
     [Fact]
-    public async Task Password_change_notification_invokes_the_discovered_handler_once()
+    public async Task Password_change_event_invokes_the_discovered_handler_once()
     {
         var logger = new Mock<ILogger<UserPasswordChangedEventHandler>>();
         using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddSingleton(logger.Object)));
         using var scope = factory.Services.CreateScope();
-        var publisher = scope.ServiceProvider.GetRequiredService<IPublisher>();
+        var publisher = scope.ServiceProvider.GetRequiredService<IDomainEventPublisher>();
         var domainEvent = new UserPasswordChangedEvent(FullName.Default, emailAddress: null);
 
-        await publisher.Publish(new DomainEventNotification<UserPasswordChangedEvent>(domainEvent));
+        await publisher.PublishAsync(domainEvent, CancellationToken.None);
 
         Assert.Single(logger.Invocations.Where(invocation => invocation.Method.Name == nameof(ILogger.Log)));
     }
@@ -311,10 +312,8 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.Single(services.GetServices<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>>());
         Assert.Single(services.GetServices<ICommandHandler<CreateDiscountCouponCommand, CreatedDiscountCoupon>>());
         Assert.Single(services.GetServices<IQueryHandler<GetDiscountCouponSummaryQuery, DiscountCouponSummary?>>());
-        Assert.Empty(services.GetServices<ISender>());
-        Assert.Empty(services.GetServices<IMediator>());
         Assert.IsType<UserPasswordChangedEventHandler>(Assert.Single(
-            services.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>()));
+            services.GetServices<IDomainEventHandler<UserPasswordChangedEvent>>()));
     }
 
     [Fact]

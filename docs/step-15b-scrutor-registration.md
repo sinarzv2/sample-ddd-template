@@ -15,7 +15,7 @@ uses the default .NET container.
 | `AddInfrastructurePermissionLookup` | Scoped `IPermissionLookupScopedService`, registered as self | The API opts into the compatibility entry point `Infrastructure.Permissions.RequestPermissionLookup` whether Redis is enabled or disabled. |
 | `AddInfrastructurePermissionCache` | Optional singleton cache and interceptors | The API and both bootstrap commands opt into Redis permission caching and commit-time invalidation when configured. |
 | `AddApplication` | Scoped `IApplicationScopedService` | Application's `RequestPermissionLookup` is registered as self with a scoped `IRequestPermissionLookup` alias. |
-| `AddApplication` or `AddApplicationDomainEvents` | Transient `IDomainEventsTransientService` | `IDomainEventPublisher` via the internal MediatR adapter `DomainEventPublisher`. The API uses full Application composition and the provisioning CLI uses domain events only. |
+| `AddApplication` or `AddApplicationDomainEvents` | Scoped `IDomainEventsScopedService` and transient closed `IDomainEventHandler<TEvent>` | `IDomainEventPublisher` resolves typed handlers from the current scope. The API uses full Application composition and the provisioning CLI uses domain events only. |
 | `AddApiCurrentUser` | Scoped `IHttpScopedService` | `ICurrentUser` via the internal `CurrentUser` HTTP adapter, formerly `HttpCurrentUser`. The CLI uses the same adapter's fallback when there is no HTTP request. |
 
 Both persistence selections explicitly scan the Infrastructure assembly with
@@ -47,7 +47,9 @@ the generic persistence helper `Repository<T>` stay outside the container.
 | Mapster configuration and `IMapper` | The factory creates one infrastructure mapping configuration. The scoped `ServiceMapper` integrates it with the container. |
 | Distributed cache, `RedisPermissionCache`, `IEffectivePermissionCache`, and the permission change and commit interceptors | Configuration selects the distributed cache provider. Permission caching constructs one optional Redis cache with the configured connection, prefix and TTL. Its singleton alias and interceptors preserve shared state and commit ordering. |
 | Typed request handlers and FluentValidation | Application scans for closed command and query handlers, registers one transient handler per request, and applies one Scrutor validation decorator per contract. FluentValidation discovers scoped validators once. See [step 15J](step-15j-typed-cqrs.md). |
-| MediatR notifications | API and CLI composition discover domain notification handlers. The `IPublisher` binding activates MediatR's notification engine directly because its default alias resolves `IMediator`. |
+Domain event registration needs no DI factory or alias. Scrutor binds the publisher
+by matching interface and exposes each handler only through its closed event
+contracts. See [step 15K](step-15k-domain-events.md).
 
 `--migrate`, `--bootstrap` and `--bootstrap-admin` compose Application
 domain events only. All three omit both lookup entry points. Migration

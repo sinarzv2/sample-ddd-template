@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Api.Controllers;
 using Domain.SeedWork;
+using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using NetArchTest.Rules;
@@ -59,6 +60,34 @@ public sealed class ArchitectureTests
         var references = typeof(Application.DependencyInjection).Assembly.GetReferencedAssemblies();
         Assert.DoesNotContain(references, reference => reference.Name is "Api" or "Infrastructure");
     }
+
+    [Fact]
+    public void Production_assemblies_and_package_declarations_do_not_reference_MediatR()
+    {
+        Assembly[] assemblies =
+        [
+            typeof(BaseController).Assembly, typeof(ApplicationDbContext).Assembly,
+            typeof(Application.DependencyInjection).Assembly, typeof(IDomainEvent).Assembly, typeof(FluentResult).Assembly
+        ];
+        Assert.DoesNotContain(assemblies.SelectMany(assembly => assembly.GetReferencedAssemblies()),
+            reference => IsMediatR(reference.Name));
+
+        var root = FindSourceRoot();
+        var projects = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
+            .Append(Path.Combine(root, "..", "Directory.Packages.props"));
+        foreach (var project in projects)
+        {
+            var dependencies = XDocument.Load(project).Descendants()
+                .Where(item => item.Name.LocalName is "PackageReference" or "PackageVersion" or "Reference")
+                .SelectMany(item => item.Attributes().Where(attribute => attribute.Name.LocalName is "Include" or "Update"));
+            Assert.DoesNotContain(dependencies, attribute => IsMediatR(attribute.Value));
+        }
+    }
+
+    private static bool IsMediatR(string? name) =>
+        name?.Split(',', 2)[0].Trim() is { } reference &&
+        (reference.Equals("MediatR", StringComparison.OrdinalIgnoreCase) ||
+         reference.StartsWith("MediatR.", StringComparison.OrdinalIgnoreCase));
 
     [Fact]
     public void Controllers_do_not_depend_on_Entity_Framework_or_the_application_DbContext()
