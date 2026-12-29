@@ -4,7 +4,7 @@ using Application.Registration;
 using Infrastructure.Configuration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
 using System.Reflection;
 using System.Text;
@@ -74,7 +74,7 @@ public static class ServiceCollectionExtensions
             {
                 Version = "v2",
                 Title = "Version 2",
-                Description = "V2 is the default for unversioned /api routes. The documented /api/v2 routes pin the contract. Swagger OAuth uses the V1 form login."
+                Description = "V2 is the default for unversioned /api routes. The documented /api/v2 routes pin the contract. Authorize with a bearer token or obtain one through the V1 form login."
             });
 
             options.IgnoreObsoleteActions();
@@ -83,28 +83,31 @@ public static class ServiceCollectionExtensions
             options.EnableAnnotations();
 
 
-            options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+            options.AddSecurityDefinition(ApiSecurityRequirements.FormLoginScheme, new OpenApiSecurityScheme
             {
                 Type = SecuritySchemeType.OAuth2,
-                Flows = new OpenApiOAuthFlows()
+                Description = "Obtain a bearer token using the V1 form login.",
+                Flows = new OpenApiOAuthFlows
                 {
-                    Password = new OpenApiOAuthFlow()
+                    Password = new OpenApiOAuthFlow
                     {
-                        TokenUrl = new Uri(siteSettings.LoginUrl, UriKind.Relative)
+                        TokenUrl = new Uri(siteSettings.LoginUrl, UriKind.Relative),
+                        Scopes = new Dictionary<string, string>()
                     }
                 }
             });
 
-            options.AddSecurityRequirement(new OpenApiSecurityRequirement
+            options.AddSecurityDefinition(ApiSecurityRequirements.BearerTokenScheme, new OpenApiSecurityScheme
             {
-                { new OpenApiSecurityScheme()
-                {
-                    Reference = new OpenApiReference(){Type = ReferenceType.SecurityScheme,Id = "Bearer"}
-                }, new string[] { } }
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT"
             });
 
 
             options.OperationFilter<RemoveVersionParameters>();
+            options.OperationFilter<FormLoginRequestBody>();
+            options.OperationFilter<ApiSecurityRequirements>();
             options.OperationFilter<ApiErrorResponses>();
             options.SchemaFilter<FluentResultSchema>();
 

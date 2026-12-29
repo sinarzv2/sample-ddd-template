@@ -1,4 +1,4 @@
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using SharedKernel.Results;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
@@ -6,9 +6,9 @@ namespace Api.Common.Swagger;
 
 internal sealed class FluentResultSchema : ISchemaFilter
 {
-    public void Apply(OpenApiSchema schema, SchemaFilterContext context)
+    public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
     {
-        if (typeof(FluentResult).IsAssignableFrom(context.Type))
-            schema.Required.UnionWith(["isSuccess", "successes", "errors"]);
+        if (schema is OpenApiSchema result && typeof(FluentResult).IsAssignableFrom(context.Type))
+            (result.Required ??= new HashSet<string>()).UnionWith(["isSuccess", "successes", "errors"]);
     }
 }

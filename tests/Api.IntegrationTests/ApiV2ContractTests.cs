@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
+using SharedKernel.Results;
 using SharedKernel.Utilities;
 using Xunit;
 using Assert = Xunit.Assert;
@@ -112,6 +113,28 @@ public sealed class ApiV2ContractTests
     }
 
     [Theory]
+    [InlineData("/api/account/login")]
+    [InlineData("/api/v2/account/login")]
+    [InlineData("/api/account/login?api-version=2.0")]
+    public async Task Default_and_explicit_v2_routes_accept_json_and_return_the_v2_envelope(string path)
+    {
+        var result = new FluentResult<TokenDto>();
+        result.SetData(new TokenDto("disposable-access", 60) { RefreshToken = "disposable-refresh" });
+        var handler = new Mock<ICommandHandler<LoginCommand, TokenDto>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        using var factory = new TestingApiFactory();
+        using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ICommandHandler<LoginCommand, TokenDto>>();
+            services.AddSingleton(handler.Object);
+        }));
+        using var client = CreateLoopbackClient(host);
+        using var response = await client.PostAsJsonAsync(path, new { userName = "test", password = "Disposable_1" });
+        var data = await ReadEnvelope(response, HttpStatusCode.OK, hasData: true);
+        Assert.Equal("disposable-access", ReadToken(data).AccessToken);
+    }
+
+    [Theory]
     [InlineData("v1")]
     [InlineData("v2")]
     public async Task OpenApi_matches_the_versioned_success_error_and_oauth_contracts(string version)
@@ -122,14 +145,33 @@ public sealed class ApiV2ContractTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = json.RootElement;
+        Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
+        Assert.Equal(version, root.GetProperty("info").GetProperty("version").GetString());
+        Assert.False(root.TryGetProperty("security", out _));
         var paths = root.GetProperty("paths");
         Assert.Equal(6, paths.EnumerateObject().Count());
         var account = $"/api/{version}/account";
         var weather = paths.GetProperty($"/api/{version}/weatherforecast").GetProperty("get");
         var login = paths.GetProperty(account + "/login").GetProperty("post");
         var refresh = paths.GetProperty(account + "/refresh").GetProperty("post");
+        var register = paths.GetProperty(account + "/register").GetProperty("post");
+        var changePassword = paths.GetProperty(account + "/changepassword").GetProperty("post");
+        var revoke = paths.GetProperty(account + "/revoke/{userid}").GetProperty("post");
         var v2 = version == "v2";
 
+        foreach (var operation in new[] { login, refresh, register })
+            Assert.False(operation.TryGetProperty("security", out _));
+        foreach (var operation in new[] { weather, changePassword, revoke })
+        {
+            var alternatives = operation.GetProperty("security").EnumerateArray().ToArray();
+            Assert.Collection(alternatives,
+                form => Assert.Empty(Assert.Single(form.EnumerateObject()).Value.EnumerateArray()),
+                bearer => Assert.Empty(Assert.Single(bearer.EnumerateObject()).Value.EnumerateArray()));
+            AssertKeys(alternatives[0], "Bearer");
+            AssertKeys(alternatives[1], "BearerToken");
+        }
+        Assert.Equal("userid", Assert.Single(revoke.GetProperty("parameters").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Equal(v2 ? "Login with JSON credentials" : "Login", login.GetProperty("summary").GetString());
         AssertTokenSchema(v2 ? Data(Schema(login, "200")) : Schema(login, "200"));
         AssertTokenSchema(Data(Schema(refresh, "200")));
         var weatherSchema = Schema(weather, "200");
@@ -150,10 +192,18 @@ public sealed class ApiV2ContractTests
         AssertEnvelopeSchema(Schema(weather, "403"));
         Assert.True(weather.GetProperty("responses").GetProperty("401").GetProperty("headers")
             .TryGetProperty("WWW-Authenticate", out _));
-        if (v2)
-            Assert.True(login.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _));
-        Assert.Equal("/api/v1/Account/Login", root.GetProperty("components").GetProperty("securitySchemes")
-            .GetProperty("Bearer").GetProperty("flows").GetProperty("password").GetProperty("tokenUrl").GetString());
+        var loginContent = login.GetProperty("requestBody").GetProperty("content");
+        Assert.True(loginContent.TryGetProperty(v2 ? "application/json" : "application/x-www-form-urlencoded", out _));
+        var schemes = root.GetProperty("components").GetProperty("securitySchemes");
+        var formLogin = schemes.GetProperty("Bearer");
+        Assert.Equal("oauth2", formLogin.GetProperty("type").GetString());
+        var passwordFlow = formLogin.GetProperty("flows").GetProperty("password");
+        Assert.Equal("/api/v1/Account/Login", passwordFlow.GetProperty("tokenUrl").GetString());
+        Assert.Empty(passwordFlow.GetProperty("scopes").EnumerateObject());
+        var bearerToken = schemes.GetProperty("BearerToken");
+        Assert.Equal("http", bearerToken.GetProperty("type").GetString());
+        Assert.Equal("bearer", bearerToken.GetProperty("scheme").GetString());
+        Assert.Equal("JWT", bearerToken.GetProperty("bearerFormat").GetString());
 
         JsonElement Schema(JsonElement operation, string status) => Resolve(operation.GetProperty("responses")
             .GetProperty(status).GetProperty("content").GetProperty("application/json").GetProperty("schema"));

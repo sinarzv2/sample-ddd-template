@@ -127,7 +127,7 @@ Run the User Secrets setup once for each local environment. Rerunning it rotates
 
 `SiteSettings__RedisSettings__Password`, when nonempty, sets the Redis connection password and takes precedence over any `password=` option in `SiteSettings__RedisSettings__Connection`. The built-in in-memory cache is selected when `SiteSettings__RedisSettings__IsEnabled=false`.
 
-With the logging profile off, start the API with the checked-in Console sink and leave the Elasticsearch sink variables unset. To opt in, wait for Elasticsearch to be healthy, then set the following values in the API's PowerShell session. The Basic header is a credential, so keep it private. The `elastic` and `sa` credentials in these examples are for local development only. [Serilog Elasticsearch sink configuration](https://github.com/serilog-contrib/serilog-sinks-elasticsearch)
+With the logging profile off, start the API with the checked-in Console sink and leave the Elasticsearch sink variables unset. To opt in, wait for Elasticsearch to be healthy, then set the following values in the API's PowerShell session. The Basic header is a credential, so keep it private. The `elastic` and `sa` credentials in these examples are for local development only. The community sink is archived and remains available pending the 16A migration. [Serilog Elasticsearch sink configuration](https://github.com/serilog-contrib/serilog-sinks-elasticsearch) · [Step 16 contracts and sink migration handoff](docs/step-16-api-and-logging.md)
 
 ```powershell
 $elasticPort = 9200  # Match ELASTICSEARCH_PORT in .env
