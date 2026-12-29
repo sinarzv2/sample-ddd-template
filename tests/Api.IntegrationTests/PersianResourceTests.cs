@@ -76,7 +76,8 @@ public sealed class PersianResourceTests
                     (nameof(Validations), not nameof(Validations.ConfirmPassword)) => 1,
                     (nameof(Successes), nameof(Successes.SuccessCreate) or nameof(Successes.SuccessDelete) or
                         nameof(Successes.SuccessUpdate)) => 1,
-                    (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresMatchingInterface)) => 2,
+                    (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresMatchingInterface) or
+                        nameof(Diagnostics.ConfigurationSettingInvalid)) => 2,
                     (nameof(Diagnostics), nameof(Diagnostics.DuplicateRequestHandler) or nameof(Diagnostics.ServiceRequiresClosedType) or
                         nameof(Diagnostics.ServiceRequiresSingleMarker) or nameof(Diagnostics.SqlServerConfigurationInvalid) or
                         nameof(Diagnostics.ConfigurationSectionInvalid) or nameof(Diagnostics.BootstrapSettingsRequired) or
@@ -121,6 +122,7 @@ public sealed class PersianResourceTests
         const string argumentNullMessageSink = """\bnew\s+(?:[\w.]+\.)?ArgumentNullException\s*\(\s*(?:[^,;]+,|message:)""";
         const string publicMessageSink = """\b(?:AddErrors?|WithResourceMessage|WithName|BadRequest|Problem|Forbid|Unauthorized)\s*\(""";
         const string operationalMessageSink = """\b(?:(?:Console\.Error\.Write(?:Line)?|DataInitializationException\.ForOperator)\s*\(|(?:StartupSettings\.)?InvalidSettings\s*\(\s*\[)""";
+        const string invalidSettingReason = """\bInvalidSetting\s*\(\s*[^,;]+,\s*[^,;]+,\s*(?:reason:\s*)?""";
         var violations = new List<string>();
         foreach (var file in Directory.EnumerateFiles(sources, "*.cs", SearchOption.AllDirectories))
         {
@@ -134,6 +136,8 @@ public sealed class PersianResourceTests
                 $"(?:{publicMessageSink}|{exceptionMessageSink}|{argumentNullMessageSink}|{operationalMessageSink}){messageStart}{literal}");
             var literalOptionFailure = path == "Api/Common/Startup/StartupSettings.cs" &&
                 Regex.IsMatch(source, $@"\berrors\.Add\s*\({messageStart}{literal}");
+            var literalElasticsearchReason = path == "Api/Extensions/ElasticsearchLoggingExtensions.cs" &&
+                Regex.IsMatch(source, $"{invalidSettingReason}{messageStart}{literal}");
             var literalValidationAttribute = Regex.IsMatch(source, $@"\bErrorMessage\s*=\s*{literal}");
             var rawCliException = Regex.IsMatch(source,
                 """\bConsole\.Error\.Write(?:Line)?\s*\(\s*\w+\s*\.\s*(?:Message|ToString|GetType)\b""");
@@ -144,8 +148,8 @@ public sealed class PersianResourceTests
                     @"^(?:ConstantValidation|Errors|Validations)\.\w+$"));
             var rawIdentityDescription = path == "Infrastructure/Identity/IdentityAccounts.cs" &&
                 Regex.IsMatch(source, @"\.Description\b");
-            if (literalAtMessageSink || literalOptionFailure || literalValidationAttribute || rawCliException ||
-                directFluentValidationMessage || unapprovedValidationResource || rawIdentityDescription)
+            if (literalAtMessageSink || literalOptionFailure || literalElasticsearchReason || literalValidationAttribute ||
+                rawCliException || directFluentValidationMessage || unapprovedValidationResource || rawIdentityDescription)
                 violations.Add(path);
         }
 

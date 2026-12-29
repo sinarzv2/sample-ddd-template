@@ -175,6 +175,51 @@ namespace Common.Resources.Messages {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to تنظیم «{0}» نامعتبر است. {1}
+        /// </summary>
+        public static string ConfigurationSettingInvalid {
+            get {
+                return ResourceManager.GetString("ConfigurationSettingInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to از مبدأ HTTPS یا مبدأ HTTP با نشانی بازگشتی (loopback) استفاده کنید.
+        /// </summary>
+        public static string ElasticsearchEndpointInvalid {
+            get {
+                return ResourceManager.GetString("ElasticsearchEndpointInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to از ۱ تا ۱۰۰ نویسه شامل حروف کوچک ASCII، رقم یا زیرخط استفاده کنید. نویسهٔ اول باید حرف یا رقم باشد.
+        /// </summary>
+        public static string ElasticsearchNamespaceInvalid {
+            get {
+                return ResourceManager.GetString("ElasticsearchNamespaceInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to یکی از این دو روش را انتخاب کنید: فقط ApiKey، یا Username و Password با هم.
+        /// </summary>
+        public static string ElasticsearchCredentialsInvalid {
+            get {
+                return ResourceManager.GetString("ElasticsearchCredentialsInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار باید true یا false باشد.
+        /// </summary>
+        public static string ElasticsearchFlagInvalid {
+            get {
+                return ResourceManager.GetString("ElasticsearchFlagInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to تاریخ پایان اعتبار کوپن باید برابر با تاریخ شروع یا پس از آن باشد.
         /// </summary>
         public static string DiscountCouponDatesOutOfOrder {

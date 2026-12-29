@@ -127,7 +127,9 @@ Run the User Secrets setup once for each local environment. Rerunning it rotates
 
 `SiteSettings__RedisSettings__Password`, when nonempty, sets the Redis connection password and takes precedence over any `password=` option in `SiteSettings__RedisSettings__Connection`. The built-in in-memory cache is selected when `SiteSettings__RedisSettings__IsEnabled=false`.
 
-Console logging is active in both profiles. To add Elasticsearch, wait for the node to be healthy and set the variables below. For a fresh local node, use the Compose `elastic` account with `Bootstrap=true` for one API startup to install ECS templates. Stop the API and switch to the scoped writer described in the [step 16A setup](docs/step-16-api-and-logging.md#elasticsearch-migration-in-16a).
+Console logging is active in both profiles. The Elasticsearch sink defaults to `Enabled=false` and `Bootstrap=false`. Compose uses `ELASTIC_PASSWORD` for its Elasticsearch node. The host API reads the separate `Logging__Elasticsearch__*` options from its environment or Development User Secrets. The entries in `.env.example` document the host settings and leave credentials empty. Set either `ApiKey` or both `Username` and `Password` when enabling the sink.
+
+Wait for the node to be healthy before enabling the sink. For a fresh local node, use the Compose `elastic` account with `Bootstrap=true` for one API startup to install ECS templates. Stop the API and switch to the scoped writer described in the [step 16A setup](docs/step-16-api-and-logging.md#elasticsearch-migration-in-16a).
 
 ```powershell
 $elasticPort = 9200  # Match ELASTICSEARCH_PORT in .env
@@ -135,6 +137,7 @@ $env:Logging__Elasticsearch__Enabled = 'true'
 $env:Logging__Elasticsearch__Endpoint = "http://127.0.0.1:$elasticPort"
 $env:Logging__Elasticsearch__Namespace = 'local'
 $env:Logging__Elasticsearch__Bootstrap = 'true'
+$env:Logging__Elasticsearch__ApiKey = $null
 $env:Logging__Elasticsearch__Username = 'elastic'
 $env:Logging__Elasticsearch__Password = Read-Host -MaskInput 'Local Elasticsearch password from .env'
 ```

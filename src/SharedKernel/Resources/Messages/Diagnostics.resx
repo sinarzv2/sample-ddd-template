@@ -43,6 +43,21 @@
   <data name="ConfigurationSectionInvalid" xml:space="preserve">
     <value>بخش {0} مقدار نامعتبری دارد. نوع مقادیر پیکربندی‌شده را بررسی کنید.</value>
   </data>
+  <data name="ConfigurationSettingInvalid" xml:space="preserve">
+    <value>تنظیم «{0}» نامعتبر است. {1}</value>
+  </data>
+  <data name="ElasticsearchEndpointInvalid" xml:space="preserve">
+    <value>از مبدأ HTTPS یا مبدأ HTTP با نشانی بازگشتی (loopback) استفاده کنید.</value>
+  </data>
+  <data name="ElasticsearchNamespaceInvalid" xml:space="preserve">
+    <value>از ۱ تا ۱۰۰ نویسه شامل حروف کوچک ASCII، رقم یا زیرخط استفاده کنید. نویسهٔ اول باید حرف یا رقم باشد.</value>
+  </data>
+  <data name="ElasticsearchCredentialsInvalid" xml:space="preserve">
+    <value>یکی از این دو روش را انتخاب کنید: فقط ApiKey، یا Username و Password با هم.</value>
+  </data>
+  <data name="ElasticsearchFlagInvalid" xml:space="preserve">
+    <value>مقدار باید true یا false باشد.</value>
+  </data>
   <data name="DiscountCouponDatesOutOfOrder" xml:space="preserve">
     <value>تاریخ پایان اعتبار کوپن باید برابر با تاریخ شروع یا پس از آن باشد.</value>
   </data>
