@@ -1,8 +1,12 @@
 using Application;
 using Application.Abstractions;
+using Application.Accounts.ChangePassword;
 using Application.Messaging;
+using Autofac.Extensions.DependencyInjection;
+using Domain.Aggregates.Identity.Events;
 using Domain.SeedWork;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -10,6 +14,79 @@ namespace Api.IntegrationTests;
 
 public sealed class DomainEventPublisherTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publishes_to_both_handlers_with_the_same_decorator(bool useAutofac)
+    {
+        var provider = BuildDecoratedProvider(useAutofac);
+        await using var providerLifetime = (IAsyncDisposable)provider;
+        await using var scope = provider.CreateAsyncScope();
+        var scoped = scope.ServiceProvider;
+
+        Assert.Collection(scoped.GetServices<IDomainEventHandler<TestEvent>>(),
+            handler => Assert.IsType<HandlerDecorator>(handler),
+            handler => Assert.IsType<HandlerDecorator>(handler));
+
+        await scoped.GetRequiredService<IDomainEventPublisher>().PublishAsync(new TestEvent(), CancellationToken.None);
+
+        Assert.Equal(["A", "B"], scoped.GetRequiredService<HandlerCalls>().Order);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Every_publish_runs_both_decorated_handlers_in_its_own_scope(bool useAutofac)
+    {
+        var provider = BuildDecoratedProvider(useAutofac);
+        await using var providerLifetime = (IAsyncDisposable)provider;
+        await using var firstScope = provider.CreateAsyncScope();
+        await using var secondScope = provider.CreateAsyncScope();
+        var firstPublisher = firstScope.ServiceProvider.GetRequiredService<IDomainEventPublisher>();
+        var secondPublisher = secondScope.ServiceProvider.GetRequiredService<IDomainEventPublisher>();
+        var domainEvent = new TestEvent();
+
+        await firstPublisher.PublishAsync(domainEvent, CancellationToken.None);
+        await secondPublisher.PublishAsync(domainEvent, CancellationToken.None);
+        await firstPublisher.PublishAsync(domainEvent, CancellationToken.None);
+
+        Assert.Equal(["A", "B", "A", "B"], firstScope.ServiceProvider.GetRequiredService<HandlerCalls>().Order);
+        Assert.Equal(["A", "B"], secondScope.ServiceProvider.GetRequiredService<HandlerCalls>().Order);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Discovery_skips_an_explicit_registration_of_the_same_handler(bool registerInstance)
+    {
+        IServiceCollection services = new ServiceCollection();
+        var existing = registerInstance
+            ? ServiceDescriptor.Singleton<IDomainEventHandler<UserPasswordChangedEvent>>(
+                new UserPasswordChangedEventHandler(NullLogger<UserPasswordChangedEventHandler>.Instance))
+            : ServiceDescriptor.Scoped<IDomainEventHandler<UserPasswordChangedEvent>, UserPasswordChangedEventHandler>();
+        services.Add(existing);
+
+        services.AddApplicationDomainEvents();
+
+        Assert.Same(existing, Assert.Single(services,
+            descriptor => descriptor.ServiceType == typeof(IDomainEventHandler<UserPasswordChangedEvent>)));
+    }
+
+    [Fact]
+    public void Discovery_adds_a_different_handler_for_an_already_registered_event_contract()
+    {
+        var services = new ServiceCollection();
+        var existing = Mock.Of<IDomainEventHandler<UserPasswordChangedEvent>>();
+        services.AddSingleton(existing);
+
+        services.AddApplicationDomainEvents();
+
+        Assert.Collection(services.Where(descriptor =>
+                descriptor.ServiceType == typeof(IDomainEventHandler<UserPasswordChangedEvent>)),
+            descriptor => Assert.Same(existing, descriptor.ImplementationInstance),
+            descriptor => Assert.Equal(typeof(UserPasswordChangedEventHandler), descriptor.ImplementationType));
+    }
+
     [Fact]
     public async Task An_event_without_a_concrete_handler_completes()
     {
@@ -115,11 +192,57 @@ public sealed class DomainEventPublisherTests
         services.AddApplicationDomainEvents();
         services.AddSingleton<IDomainEventHandler<TestEvent>>(first);
         services.AddSingleton(second);
-        services.AddSingleton<IDomainEventHandler<TestEvent>>(new FirstHandler((_, _) => throw new InvalidOperationException()));
         return services.BuildServiceProvider(validateScopes: true);
     }
 
     public sealed class TestEvent : IDomainEvent;
+
+    private static IServiceProvider BuildDecoratedProvider(bool useAutofac)
+    {
+        var services = new ServiceCollection();
+        services.AddApplicationDomainEvents();
+        services.AddScoped<HandlerCalls>();
+        services.AddTransient<IDomainEventHandler<TestEvent>, HandlerA>();
+        services.AddTransient<IDomainEventHandler<TestEvent>, HandlerB>();
+        services.Decorate<IDomainEventHandler<TestEvent>, HandlerDecorator>();
+
+        if (useAutofac)
+        {
+            var factory = new AutofacServiceProviderFactory();
+            return factory.CreateServiceProvider(factory.CreateBuilder(services));
+        }
+
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    private sealed class HandlerCalls
+    {
+        public List<string> Order { get; } = [];
+    }
+
+    private sealed class HandlerA(HandlerCalls calls) : IDomainEventHandler<TestEvent>
+    {
+        public Task HandleAsync(TestEvent domainEvent, CancellationToken cancellationToken)
+        {
+            calls.Order.Add("A");
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class HandlerB(HandlerCalls calls) : IDomainEventHandler<TestEvent>
+    {
+        public Task HandleAsync(TestEvent domainEvent, CancellationToken cancellationToken)
+        {
+            calls.Order.Add("B");
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class HandlerDecorator(IDomainEventHandler<TestEvent> inner) : IDomainEventHandler<TestEvent>
+    {
+        public Task HandleAsync(TestEvent domainEvent, CancellationToken cancellationToken) =>
+            inner.HandleAsync(domainEvent, cancellationToken);
+    }
 
     private sealed class FirstHandler(Func<TestEvent, CancellationToken, Task> handle) : IDomainEventHandler<TestEvent>
     {

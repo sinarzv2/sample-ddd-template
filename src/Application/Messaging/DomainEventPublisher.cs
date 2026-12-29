@@ -27,7 +27,7 @@ internal sealed class DomainEventPublisher(IServiceProvider services) : IDomainE
     {
         public async Task InvokeAsync(IServiceProvider scope, IDomainEvent domainEvent, CancellationToken cancellationToken)
         {
-            var handlers = scope.GetServices<IDomainEventHandler<TEvent>>().DistinctBy(handler => handler.GetType());
+            var handlers = scope.GetServices<IDomainEventHandler<TEvent>>();
             foreach (var handler in handlers)
             {
                 cancellationToken.ThrowIfCancellationRequested();

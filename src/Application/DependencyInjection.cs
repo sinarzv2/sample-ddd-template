@@ -3,6 +3,7 @@ using Application.Accounts.GetClaims;
 using Application.Messaging;
 using Application.Registration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Scrutor;
 
 namespace Application;
@@ -41,8 +42,14 @@ public static class DependencyInjection
             .WithScopedLifetime()
             .AddClasses(classes => classes.AssignableTo(typeof(IDomainEventHandler<>))
                 .Where(type => !type.ContainsGenericParameters), publicOnly: false)
-            .UsingRegistrationStrategy(RegistrationStrategy.Append)
+            .UsingRegistrationStrategy(new UniqueDomainEventHandlers())
             .AsImplementedInterfaces(contract => contract.IsGenericType &&
                 contract.GetGenericTypeDefinition() == typeof(IDomainEventHandler<>))
             .WithTransientLifetime());
+
+    private sealed class UniqueDomainEventHandlers : RegistrationStrategy
+    {
+        public override void Apply(IServiceCollection services, ServiceDescriptor descriptor) =>
+            services.TryAddEnumerable(descriptor);
+    }
 }

@@ -7,6 +7,20 @@ command and query handlers. Scrutor scans Application for transient
 `IDomainEventHandler<TEvent>` implementations and the scoped
 `IDomainEventPublisher`.
 
+## Step 15K1 handler registration and decorators
+
+Discovery uses `TryAddEnumerable` to register each pair of closed
+`IDomainEventHandler<TEvent>` contract and concrete implementation once.
+An existing registration of that pair keeps its lifetime and position.
+Different implementations of the same event contract are registered separately.
+For explicit handler registrations, use `TryAddEnumerable` with a concrete
+implementation descriptor. Register handlers before applying Scrutor decorators.
+
+The publisher resolves the handlers from the current scope on every publish
+and invokes them in registration order. Different handlers wrapped by the same
+decorator or proxy type each receive the event. This works with Microsoft DI
+and with Autofac populated from the same service collection.
+
 ## Constructor and handler migration
 
 - Replace an injected `IPublisher` with `IDomainEventPublisher` and call
@@ -20,7 +34,7 @@ command and query handlers. Scrutor scans Application for transient
 
 Publishing selects handlers for the concrete event type. Zero handlers is a
 valid case. Handlers run sequentially in registration order, once per concrete
-handler implementation per publish. The publisher checks cancellation before
+handler registration per publish. The publisher checks cancellation before
 dispatch and between handlers and forwards the token. A handler failure stops
 the current dispatch. Persistence publishes after a successful save or managed
 transaction commit with `CancellationToken.None`, logs publication failures,
