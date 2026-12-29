@@ -5,7 +5,7 @@ using System.Text.Json;
 using Application.Accounts.Dtos;
 using Application.Accounts.Login;
 using Common.Resources.Messages;
-using MediatR;
+using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -65,14 +65,14 @@ public sealed class ApiV2ContractTests
     [Fact]
     public async Task Exceptions_are_sanitized_and_non_api_responses_keep_their_own_format()
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
+        var handler = new Mock<ICommandHandler<LoginCommand, TokenDto>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("disposable-marker"));
         using var factory = new TestingApiFactory("Production");
         using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.RemoveAll<IMediator>();
-            services.AddSingleton(mediator.Object);
+            services.RemoveAll<ICommandHandler<LoginCommand, TokenDto>>();
+            services.AddSingleton(handler.Object);
         }));
         using var client = CreateLoopbackClient(host);
         using var failed = await client.PostAsJsonAsync("/api/v2/account/login", new { userName = "test", password = "Disposable_1" });

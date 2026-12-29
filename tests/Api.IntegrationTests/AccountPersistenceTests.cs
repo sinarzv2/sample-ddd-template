@@ -11,7 +11,7 @@ using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
-using MediatR;
+using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
@@ -35,7 +35,7 @@ public sealed class AccountPersistenceTests
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await CreateDefaultRole(scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>());
-            Assert.True((await scope.ServiceProvider.GetRequiredService<IMediator>().Send(Registration())).IsSuccess);
+            Assert.True((await scope.ServiceProvider.GetRequiredService<ICommandHandler<RegisterUserCommand>>().Handle(Registration())).IsSuccess);
         }
 
         var refreshToken = await LoginAndRotate(factory);
@@ -138,7 +138,7 @@ public sealed class AccountPersistenceTests
         {
             var services = setup.ServiceProvider;
             await CreateDefaultRole(services.GetRequiredService<RoleManager<IdentityRoleRecord>>());
-            Assert.True((await services.GetRequiredService<IMediator>().Send(Registration())).IsSuccess);
+            Assert.True((await services.GetRequiredService<ICommandHandler<RegisterUserCommand>>().Handle(Registration())).IsSuccess);
             var db = services.GetRequiredService<ApplicationDbContext>();
             userId = await db.Users.Select(user => user.Id).SingleAsync();
             Assert.Equal(1, await db.Users.Where(user => user.Id == userId).ExecuteUpdateAsync(setters => setters
@@ -177,8 +177,8 @@ public sealed class AccountPersistenceTests
             Assert.True((await roles.CreateAsync(unassignedRole)).Succeeded);
             Assert.True((await roles.AddClaimAsync(unassignedRole, new Claim(ConstantClaim.Permission, "unassigned"))).Succeeded);
 
-            var mediator = setup.ServiceProvider.GetRequiredService<IMediator>();
-            Assert.True((await mediator.Send(Registration())).IsSuccess);
+            var handler = setup.ServiceProvider.GetRequiredService<ICommandHandler<RegisterUserCommand>>();
+            Assert.True((await handler.Handle(Registration())).IsSuccess);
             var users = setup.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
             var user = await users.FindByNameAsync(UserName);
             Assert.NotNull(user);
@@ -192,7 +192,7 @@ public sealed class AccountPersistenceTests
         }
 
         await using var read = services.CreateAsyncScope();
-        var result = await read.ServiceProvider.GetRequiredService<IMediator>().Send(new GetClaimsByTypeQuery
+        var result = await read.ServiceProvider.GetRequiredService<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>>().Handle(new GetClaimsByTypeQuery
         {
             UserId = userId,
             Type = ConstantClaim.Permission
@@ -214,8 +214,8 @@ public sealed class AccountPersistenceTests
         var services = factory.Services;
         await using (var attempt = services.CreateAsyncScope())
         {
-            var mediator = attempt.ServiceProvider.GetRequiredService<IMediator>();
-            await Assert.ThrowsAsync<InvalidOperationException>(() => mediator.Send(Registration()));
+            var handler = attempt.ServiceProvider.GetRequiredService<ICommandHandler<RegisterUserCommand>>();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(Registration()));
         }
 
         await using (var retry = services.CreateAsyncScope())
@@ -225,8 +225,8 @@ public sealed class AccountPersistenceTests
             Assert.Empty(await db.UserRoles.ToListAsync());
             await CreateDefaultRole(retry.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>());
 
-            var mediator = retry.ServiceProvider.GetRequiredService<IMediator>();
-            Assert.True((await mediator.Send(Registration())).IsSuccess);
+            var handler = retry.ServiceProvider.GetRequiredService<ICommandHandler<RegisterUserCommand>>();
+            Assert.True((await handler.Handle(Registration())).IsSuccess);
         }
 
         await using var verification = services.CreateAsyncScope();

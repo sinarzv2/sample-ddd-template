@@ -1,12 +1,13 @@
 ﻿using SharedKernel.Results;
-using MediatR;
 
 namespace Application.Abstractions.Messaging;
 
-public interface IQueryHandler<in TRequest> : IRequestHandler<TRequest, FluentResult> where TRequest : IRequest<FluentResult>
+public interface IQueryHandler<in TRequest> where TRequest : IQuery
 {
+    Task<FluentResult> Handle(TRequest request, CancellationToken cancellationToken = default);
 }
 
-public interface IQueryHandler<in TRequest, TResponse> : IRequestHandler<TRequest, FluentResult<TResponse>>  where TRequest : IRequest<FluentResult<TResponse>>
+public interface IQueryHandler<in TRequest, TResponse> where TRequest : IQuery<TResponse>
 {
+    Task<FluentResult<TResponse>> Handle(TRequest request, CancellationToken cancellationToken = default);
 }

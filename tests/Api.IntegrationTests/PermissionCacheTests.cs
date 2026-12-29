@@ -14,7 +14,7 @@ using Infrastructure.Configuration;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
-using MediatR;
+using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -389,7 +389,8 @@ public sealed class PermissionCacheTests : IAsyncLifetime
                 new DbContextOptionsBuilder<ApplicationDbContext>(
                     (DbContextOptions<ApplicationDbContext>)options.ImplementationFactory!(provider))
                     .AddInterceptors(_sql, _permissionReadFailure).Options));
-            services.AddSingleton<IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>(_gate);
+            services.AddSingleton(_gate);
+            services.Decorate<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>, GatedClaimsHandler>();
             services.AddControllers().AddApplicationPart(typeof(PermissionTestController).Assembly);
         }));
         _hosts.Add(factory);
@@ -505,7 +506,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         }
     }
 
-    private sealed class QueryGate : IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>
+    private sealed class QueryGate
     {
         internal sealed record Delay(TaskCompletionSource Reached, TaskCompletionSource Resume);
         private Delay? _next;
@@ -513,11 +514,16 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         internal Delay HoldNext() => _next = new Delay(new(TaskCreationOptions.RunContinuationsAsynchronously),
             new(TaskCreationOptions.RunContinuationsAsynchronously));
 
-        public async Task<FluentResult<List<ClaimDto>>> Handle(GetClaimsByTypeQuery request,
-            RequestHandlerDelegate<FluentResult<List<ClaimDto>>> next, CancellationToken cancellationToken)
+        internal Delay? TakeNext() => Interlocked.Exchange(ref _next, null);
+    }
+
+    private sealed class GatedClaimsHandler(IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>> inner, QueryGate gate)
+        : IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>
+    {
+        public async Task<FluentResult<List<ClaimDto>>> Handle(GetClaimsByTypeQuery request, CancellationToken cancellationToken)
         {
-            var delay = Interlocked.Exchange(ref _next, null);
-            var result = await next();
+            var delay = gate.TakeNext();
+            var result = await inner.Handle(request, cancellationToken);
             if (delay is not null)
             {
                 delay.Reached.TrySetResult();

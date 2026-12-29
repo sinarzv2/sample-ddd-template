@@ -1,18 +1,19 @@
 using Application.Abstractions;
+using Application.Abstractions.Messaging;
 using Application.Registration;
-using MediatR;
 
 namespace Application.Accounts.GetClaims;
 
 public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplicationScopedService
 {
-    private readonly IMediator _mediator;
+    private readonly IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>> _claimsHandler;
     private readonly IEffectivePermissionCache? _cache;
     private readonly Dictionary<(Guid UserId, string ClaimType), Task<PermissionSnapshot?>> _lookups = new();
 
-    public RequestPermissionLookup(IMediator mediator, IEffectivePermissionCache? cache = null)
+    public RequestPermissionLookup(IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>> claimsHandler,
+        IEffectivePermissionCache? cache = null)
     {
-        _mediator = mediator;
+        _claimsHandler = claimsHandler;
         _cache = cache;
     }
 
@@ -63,7 +64,7 @@ public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplica
 
     private async Task<PermissionSnapshot?> LoadFromDatabase(Guid userId, string claimType, CancellationToken cancellationToken)
     {
-        var permissions = await _mediator.Send(new GetClaimsByTypeQuery
+        var permissions = await _claimsHandler.Handle(new GetClaimsByTypeQuery
         {
             Type = claimType,
             UserId = userId

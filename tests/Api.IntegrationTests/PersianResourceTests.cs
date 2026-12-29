@@ -77,7 +77,7 @@ public sealed class PersianResourceTests
                     (nameof(Successes), nameof(Successes.SuccessCreate) or nameof(Successes.SuccessDelete) or
                         nameof(Successes.SuccessUpdate)) => 1,
                     (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresMatchingInterface)) => 2,
-                    (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresClosedType) or
+                    (nameof(Diagnostics), nameof(Diagnostics.DuplicateRequestHandler) or nameof(Diagnostics.ServiceRequiresClosedType) or
                         nameof(Diagnostics.ServiceRequiresSingleMarker) or nameof(Diagnostics.SqlServerConfigurationInvalid) or
                         nameof(Diagnostics.ConfigurationSectionInvalid) or nameof(Diagnostics.BootstrapSettingsRequired) or
                         nameof(Diagnostics.BootstrapRoleCreationFailed) or nameof(Diagnostics.StoredNameInvalid) or

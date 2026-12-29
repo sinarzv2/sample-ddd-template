@@ -46,7 +46,8 @@ the generic persistence helper `Repository<T>` stay outside the container.
 | `SiteSettings`, permission authorization options and `PermissionAuthorizationFilter` | Host configuration supplies the options. MVC resolves the scoped filter through its explicit filter registration. |
 | Mapster configuration and `IMapper` | The factory creates one infrastructure mapping configuration. The scoped `ServiceMapper` integrates it with the container. |
 | Distributed cache, `RedisPermissionCache`, `IEffectivePermissionCache`, and the permission change and commit interceptors | Configuration selects the distributed cache provider. Permission caching constructs one optional Redis cache with the configured connection, prefix and TTL. Its singleton alias and interceptors preserve shared state and commit ordering. |
-| MediatR, FluentValidation and `ValidateCommandBehavior<,>` | MediatR discovers handlers and FluentValidation discovers validators once in full Application composition. CLI composition discovers notification handlers only. The validation behavior keeps its explicit open-generic pipeline registration. |
+| Typed request handlers and FluentValidation | Application scans for closed command and query handlers, registers one transient handler per request, and applies one Scrutor validation decorator per contract. FluentValidation discovers scoped validators once. See [step 15J](step-15j-typed-cqrs.md). |
+| MediatR notifications | API and CLI composition discover domain notification handlers. The `IPublisher` binding activates MediatR's notification engine directly because its default alias resolves `IMediator`. |
 
 `--migrate`, `--bootstrap` and `--bootstrap-admin` compose Application
 domain events only. All three omit both lookup entry points. Migration

@@ -4,7 +4,7 @@
 `IDiscountCouponSummaryReader`. Its Application DTO has a `Guid Id`,
 an `int DiscountPercent`, and the stored dates as `DateTime ValidDateFrom` and
 `DateTime ValidDateTo`. A missing ID returns a successful result with null data. Expired
-coupons remain readable. The query is available through MediatR and adds no HTTP route.
+coupons remain readable. The query is available through its typed handler and adds no HTTP route.
 
 `AddInfrastructurePersistence` registers a shared, isolated `TypeAdapterConfig`
 and a scoped `IMapper`. `InfrastructureMappings` registers the mapping from

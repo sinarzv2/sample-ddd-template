@@ -4,6 +4,9 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="DuplicateRequestHandler" xml:space="preserve">
+    <value>برای درخواست «{0}» فقط یک پردازشگر باید ثبت شود.</value>
+  </data>
   <data name="ServiceRequiresClosedType" xml:space="preserve">
     <value>نوع سرویس «{0}» باید بسته باشد. نوع‌های جنریک باز را به‌صورت صریح ثبت کنید.</value>
   </data>

@@ -13,7 +13,10 @@ using Infrastructure.Configuration;
 using Domain.Aggregates.Identity.Events;
 using Infrastructure.Persistence;
 using Application.Messaging;
-using Application.Common;
+using Application;
+using Application.Abstractions.Messaging;
+using Application.DiscountCoupons.Create;
+using Application.DiscountCoupons.GetSummary;
 using Application.Common.Exceptions;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.DiscountCoupons;
@@ -300,34 +303,61 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         using var scope = _factory.Services.CreateScope();
         var services = scope.ServiceProvider;
 
-        Assert.IsType<RegisterUserCommandHandler>(
-            services.GetRequiredService<IRequestHandler<RegisterUserCommand, FluentResult>>());
-        Assert.IsType<LoginCommandHandler>(
-            services.GetRequiredService<IRequestHandler<LoginCommand, FluentResult<TokenDto>>>());
-        Assert.IsType<ChangePasswordCommandHandler>(
-            services.GetRequiredService<IRequestHandler<ChangePasswordCommand, FluentResult>>());
-        Assert.IsType<RefreshTokenCommandHandler>(
-            services.GetRequiredService<IRequestHandler<RefreshTokenCommand, FluentResult<TokenDto>>>());
-        Assert.IsType<RevokeTokenCommandHandler>(
-            services.GetRequiredService<IRequestHandler<RevokeTokenCommand, FluentResult>>());
-        Assert.IsType<GetClaimsByTypeQueryHandler>(
-            services.GetRequiredService<IRequestHandler<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>());
+        Assert.Single(services.GetServices<ICommandHandler<RegisterUserCommand>>());
+        Assert.Single(services.GetServices<ICommandHandler<LoginCommand, TokenDto>>());
+        Assert.Single(services.GetServices<ICommandHandler<ChangePasswordCommand>>());
+        Assert.Single(services.GetServices<ICommandHandler<RefreshTokenCommand, TokenDto>>());
+        Assert.Single(services.GetServices<ICommandHandler<RevokeTokenCommand>>());
+        Assert.Single(services.GetServices<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>>());
+        Assert.Single(services.GetServices<ICommandHandler<CreateDiscountCouponCommand, CreatedDiscountCoupon>>());
+        Assert.Single(services.GetServices<IQueryHandler<GetDiscountCouponSummaryQuery, DiscountCouponSummary?>>());
+        Assert.Empty(services.GetServices<ISender>());
+        Assert.Empty(services.GetServices<IMediator>());
         Assert.IsType<UserPasswordChangedEventHandler>(Assert.Single(
             services.GetServices<INotificationHandler<DomainEventNotification<UserPasswordChangedEvent>>>()));
     }
 
     [Fact]
-    public void Resolves_one_open_validation_behavior_and_a_scoped_validator()
+    public void Rejects_duplicate_request_handlers_during_registration()
+    {
+        var services = new ServiceCollection();
+        services.AddTransient<ICommandHandler<LoginCommand, TokenDto>, LoginCommandHandler>();
+
+        var exception = Assert.Throws<InvalidOperationException>(services.AddApplication);
+
+        Assert.Equal(string.Format(Diagnostics.DuplicateRequestHandler, typeof(LoginCommand).FullName),
+            exception.Message);
+    }
+
+    [Fact]
+    public async Task Permission_query_without_a_validator_forwards_the_request_and_token()
+    {
+        var query = new GetClaimsByTypeQuery { UserId = Guid.NewGuid(), Type = PermissionClaim.Type };
+        using var cancellation = new CancellationTokenSource();
+        var claims = new List<ClaimDto>();
+        var reader = new Mock<IPermissionReader>(MockBehavior.Strict);
+        reader.Setup(service => service.ReadAsync(query.UserId, query.Type, cancellation.Token))
+            .ReturnsAsync(claims);
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped(_ => reader.Object)));
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        Assert.Empty(services.GetServices<IValidator<GetClaimsByTypeQuery>>());
+        var handler = services.GetRequiredService<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>>();
+
+        var result = await handler.Handle(query, cancellation.Token);
+
+        Assert.Same(claims, result.Data);
+        reader.Verify(service => service.ReadAsync(query.UserId, query.Type, cancellation.Token), Times.Once);
+    }
+
+    [Fact]
+    public void Resolves_one_scoped_registration_validator()
     {
         using var firstScope = _factory.Services.CreateScope();
         using var secondScope = _factory.Services.CreateScope();
         var first = firstScope.ServiceProvider;
         var second = secondScope.ServiceProvider;
-
-        Assert.IsType<ValidateCommandBehavior<RegisterUserCommand, FluentResult>>(Assert.Single(
-            first.GetServices<IPipelineBehavior<RegisterUserCommand, FluentResult>>()));
-        Assert.IsType<ValidateCommandBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>(Assert.Single(
-            first.GetServices<IPipelineBehavior<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>()));
 
         var validator = Assert.IsType<RegisterUserValidator>(
             Assert.Single(first.GetServices<IValidator<RegisterUserCommand>>()));
@@ -350,7 +380,7 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddScoped<IAccountRegistration>(_ => accounts.Object)));
         using var scope = factory.Services.CreateScope();
-        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var handler = scope.ServiceProvider.GetRequiredService<ICommandHandler<RegisterUserCommand>>();
         var command = new RegisterUserCommand
         {
             UserName = username,
@@ -365,9 +395,9 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         };
 
         if (usernameTaken)
-            await Assert.ThrowsAsync<MultiplyMessageException>(() => mediator.Send(command));
+            await Assert.ThrowsAsync<MultiplyMessageException>(() => handler.Handle(command));
         else
-            Assert.True((await mediator.Send(command)).IsSuccess);
+            Assert.True((await handler.Handle(command)).IsSuccess);
 
         accounts.Verify(service => service.IsUsernameTakenAsync(username), Times.Once);
         accounts.Verify(service => service.RegisterAsync(It.IsAny<User>(), password, It.IsAny<CancellationToken>()),

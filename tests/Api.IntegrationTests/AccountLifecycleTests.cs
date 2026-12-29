@@ -26,6 +26,7 @@ using Domain.Aggregates.Identity.Events;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
 using Application.Messaging;
+using Application.Abstractions.Messaging;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -270,7 +271,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     [Fact]
     public async Task Registration_rolls_back_when_default_role_is_missing_and_can_be_retried()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Send(Register()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Handle(Register()));
 
         await using (var scope = _host.Services.CreateAsyncScope())
         {
@@ -293,14 +294,14 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     public async Task Disabled_or_locked_account_cannot_log_in_or_refresh(bool disabled)
     {
         await RegisterWithRole();
-        var login = await Send(Login(OldPassword));
+        var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
         var refresh = new RefreshTokenCommand
         {
             AccessToken = login.Data.AccessToken,
             RefreshToken = login.Data.RefreshToken!
         };
-        var rotated = await Send(refresh);
+        var rotated = await Handle(refresh);
         Assert.True(rotated.IsSuccess);
         Assert.True(rotated.Data.RefreshToken != refresh.RefreshToken);
         refresh = new RefreshTokenCommand
@@ -320,8 +321,8 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        var deniedLogin = await Send(Login(OldPassword));
-        var deniedRefresh = await Send(refresh);
+        var deniedLogin = await Handle(Login(OldPassword));
+        var deniedRefresh = await Handle(refresh);
         Assert.Equal(Errors.InvalidUsernameOrPassword.CleanString(), Assert.Single(deniedLogin.Errors));
         Assert.Equal(Errors.InvalidRefreshToken.CleanString(), Assert.Single(deniedRefresh.Errors));
         Assert.Null(deniedLogin.Data);
@@ -333,7 +334,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     public async Task Simultaneous_refreshes_from_independent_contexts_have_exactly_one_winner()
     {
         await RegisterWithRole();
-        var login = await Send(Login(OldPassword));
+        var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
         var refresh = Refresh(login.Data);
 
@@ -345,14 +346,14 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         _concurrentSaves.Arm();
         var results = await Task.WhenAll(
-            first.ServiceProvider.GetRequiredService<IMediator>().Send(refresh),
-            second.ServiceProvider.GetRequiredService<IMediator>().Send(refresh));
+            first.ServiceProvider.GetRequiredService<ICommandHandler<RefreshTokenCommand, TokenDto>>().Handle(refresh),
+            second.ServiceProvider.GetRequiredService<ICommandHandler<RefreshTokenCommand, TokenDto>>().Handle(refresh));
 
         Assert.NotSame(_connections.ConnectionFor(firstDb), _connections.ConnectionFor(secondDb));
         var winner = Assert.Single(results.Where(result => result.IsSuccess));
         AssertRefreshRejected(Assert.Single(results.Where(result => !result.IsSuccess)));
-        AssertRefreshRejected(await Send(refresh));
-        Assert.True((await Send(Refresh(winner.Data))).IsSuccess);
+        AssertRefreshRejected(await Handle(refresh));
+        Assert.True((await Handle(Refresh(winner.Data))).IsSuccess);
     }
 
     [Fact]
@@ -360,11 +361,11 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     {
         await RegisterWithRole();
         Assert.Null((await ReadUser()).ToDomain().RefreshToken);
-        var first = await Send(Login(OldPassword));
-        var second = await Send(Login(OldPassword));
+        var first = await Handle(Login(OldPassword));
+        var second = await Handle(Login(OldPassword));
         Assert.True(first.IsSuccess);
         Assert.True(second.IsSuccess);
-        AssertRefreshRejected(await Send(Refresh(first.Data)));
+        AssertRefreshRejected(await Handle(Refresh(first.Data)));
 
         await using var scope = _host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -387,7 +388,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     public async Task Refresh_uses_the_stable_user_id_after_a_username_change()
     {
         await RegisterWithRole();
-        var login = await Send(Login(OldPassword));
+        var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
         var user = await ReadUser();
         await using (var scope = _host.Services.CreateAsyncScope())
@@ -397,14 +398,14 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             Assert.True((await users.SetUserNameAsync(account!, "renamed-user")).Succeeded);
         }
 
-        Assert.True((await Send(Refresh(login.Data))).IsSuccess);
+        Assert.True((await Handle(Refresh(login.Data))).IsSuccess);
     }
 
     [Fact]
     public async Task Refresh_rejects_an_expired_session()
     {
         await RegisterWithRole();
-        var login = await Send(Login(OldPassword));
+        var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
         await using var scope = _host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -412,7 +413,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.Equal(1, await db.Users.Where(user => user.UserName == UserName)
             .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.RefreshTokenExpiresAtUtc, expiredAt)));
 
-        AssertRefreshRejected(await Send(Refresh(login.Data)));
+        AssertRefreshRejected(await Handle(Refresh(login.Data)));
     }
 
     [Theory]
@@ -421,7 +422,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     public async Task Password_change_and_revoke_clear_the_refresh_session(bool changePassword)
     {
         await RegisterWithRole();
-        var login = await Send(Login(OldPassword));
+        var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
         var user = await ReadUser();
         if (changePassword)
@@ -432,11 +433,11 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         }
         else
         {
-            Assert.True((await Send(new RevokeTokenCommand(user.Id))).IsSuccess);
+            Assert.True((await Handle(new RevokeTokenCommand(user.Id))).IsSuccess);
         }
 
         Assert.Null((await ReadUser()).ToDomain().RefreshToken);
-        AssertRefreshRejected(await Send(Refresh(login.Data)));
+        AssertRefreshRejected(await Handle(Refresh(login.Data)));
     }
 
     [Theory]
@@ -445,13 +446,13 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     public async Task Previously_issued_access_token_can_still_authenticate_after_password_change_or_revoke(bool changePassword)
     {
         await RegisterWithRole();
-        var login = await Send(Login(OldPassword));
+        var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
         var user = await ReadUser();
         if (changePassword)
             Assert.True(await ChangePassword(user, OldPassword, NewPassword));
         else
-            Assert.True((await Send(new RevokeTokenCommand(user.Id))).IsSuccess);
+            Assert.True((await Handle(new RevokeTokenCommand(user.Id))).IsSuccess);
 
         using var client = _host.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -490,17 +491,17 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
         var maxAttempts = users.Options.Lockout.MaxFailedAccessAttempts;
 
-        Assert.False((await Send(Login("Wrong_123"))).IsSuccess);
+        Assert.False((await Handle(Login("Wrong_123"))).IsSuccess);
         Assert.Equal(1, (await ReadUser()).AccessFailedCount);
-        Assert.True((await Send(Login(OldPassword))).IsSuccess);
+        Assert.True((await Handle(Login(OldPassword))).IsSuccess);
         Assert.Equal(0, (await ReadUser()).AccessFailedCount);
 
         for (var attempt = 0; attempt < maxAttempts; attempt++)
-            Assert.False((await Send(Login("Wrong_123"))).IsSuccess);
+            Assert.False((await Handle(Login("Wrong_123"))).IsSuccess);
 
         var locked = await ReadUser();
         Assert.True(await users.IsLockedOutAsync(locked));
-        Assert.False((await Send(Login(OldPassword))).IsSuccess);
+        Assert.False((await Handle(Login(OldPassword))).IsSuccess);
     }
 
     [Fact]
@@ -511,10 +512,10 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         const string tooShort = "Short_1";
         const string noSymbol = "Disposable3";
 
-        await Assert.ThrowsAsync<MultiplyMessageException>(() => Send(Register("other-user", tooShort)));
+        await Assert.ThrowsAsync<MultiplyMessageException>(() => Handle(Register("other-user", tooShort)));
         await Assert.ThrowsAsync<MultiplyMessageException>(() => ChangePassword(user, OldPassword, tooShort));
 
-        var registration = await Send(Register("other-user", noSymbol));
+        var registration = await Handle(Register("other-user", noSymbol));
         Assert.False(registration.IsSuccess);
         Assert.False(await ChangePassword(user, OldPassword, noSymbol));
         Assert.Equal(0, _recorder.Count);
@@ -539,8 +540,8 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         Assert.Equal((await ReadUser()).SecurityStamp, stampAtPublication);
         Assert.Equal(1, _recorder.Count);
         Assert.False(await ChangePassword(original, OldPassword, NewPassword));
-        Assert.False((await Send(Login(OldPassword))).IsSuccess);
-        Assert.True((await Send(Login(NewPassword))).IsSuccess);
+        Assert.False((await Handle(Login(OldPassword))).IsSuccess);
+        Assert.True((await Handle(Login(NewPassword))).IsSuccess);
         Assert.Equal(1, _recorder.Count);
     }
 
@@ -571,7 +572,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         };
         try
         {
-            var result = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new ChangePasswordCommand
+            var result = await scope.ServiceProvider.GetRequiredService<ICommandHandler<ChangePasswordCommand>>().Handle(new ChangePasswordCommand
             {
                 CurrentPassword = currentPassword,
                 NewPassword = newPassword,
@@ -590,7 +591,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         await using var scope = _host.Services.CreateAsyncScope();
         var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
         Assert.True((await roles.CreateAsync(IdentityRoleRecord.FromDomain(Role.Create(ConstantRoles.User).Data))).Succeeded);
-        Assert.True((await Send(Register())).IsSuccess);
+        Assert.True((await Handle(Register())).IsSuccess);
     }
 
     private async Task<IdentityUserRecord> ReadUser()
@@ -600,10 +601,23 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         return await db.Users.AsNoTracking().SingleAsync();
     }
 
-    private async Task<TResponse> Send<TResponse>(IRequest<TResponse> request)
+    private Task<FluentResult> Handle(RegisterUserCommand request) =>
+        InScope<ICommandHandler<RegisterUserCommand>, FluentResult>(handler => handler.Handle(request));
+
+    private Task<FluentResult<TokenDto>> Handle(LoginCommand request) =>
+        InScope<ICommandHandler<LoginCommand, TokenDto>, FluentResult<TokenDto>>(handler => handler.Handle(request));
+
+    private Task<FluentResult<TokenDto>> Handle(RefreshTokenCommand request) =>
+        InScope<ICommandHandler<RefreshTokenCommand, TokenDto>, FluentResult<TokenDto>>(handler => handler.Handle(request));
+
+    private Task<FluentResult> Handle(RevokeTokenCommand request) =>
+        InScope<ICommandHandler<RevokeTokenCommand>, FluentResult>(handler => handler.Handle(request));
+
+    private async Task<TResult> InScope<THandler, TResult>(Func<THandler, Task<TResult>> invoke)
+        where THandler : notnull
     {
         await using var scope = _host.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<IMediator>().Send(request);
+        return await invoke(scope.ServiceProvider.GetRequiredService<THandler>());
     }
 
     private static LoginCommand Login(string password) => new() { UserName = UserName, Password = password };

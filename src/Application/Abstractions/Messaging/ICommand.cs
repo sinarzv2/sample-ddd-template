@@ -1,12 +1,9 @@
-﻿using SharedKernel.Results;
-using MediatR;
+﻿namespace Application.Abstractions.Messaging;
 
-namespace Application.Abstractions.Messaging;
-
-public interface ICommand : IRequest<FluentResult>
+public interface ICommand
 {
 }
 
-public interface ICommand<TResponse> : IRequest<FluentResult<TResponse>> where TResponse : class
+public interface ICommand<TResponse> where TResponse : class
 {
 }

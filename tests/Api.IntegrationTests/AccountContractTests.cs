@@ -17,7 +17,7 @@ using SharedKernel.Results;
 using Infrastructure.Configuration;
 using Common.Resources.Messages;
 using SharedKernel.Utilities;
-using MediatR;
+using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -48,14 +48,14 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     [InlineData(false)]
     public async Task Register_binds_json_and_returns_no_content_or_an_error(bool succeeds)
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.Is<RegisterUserCommand>(c =>
+        var handler = new Mock<ICommandHandler<RegisterUserCommand>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.Is<RegisterUserCommand>(c =>
                 c.UserName == UserName && c.Password == Password && c.ConfirmPassword == Password &&
                 c.Email == "baseline@example.test" && c.PhoneNumber == "09120000000" &&
                 c.FirstName == "Test" && c.LastName == "User" && c.Gender == 1 &&
                 c.BirthDate == new DateTime(1995, 1, 2)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CommandResult(succeeds));
-        using var host = WithMediator(mediator.Object);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/Register", new
         {
@@ -65,7 +65,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         });
 
         await AssertNoContentOrError(response, succeeds);
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     [Theory]
@@ -73,11 +73,11 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     [InlineData(false)]
     public async Task Login_binds_form_fields_and_returns_the_unwrapped_token_or_an_error(bool succeeds)
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.Is<LoginCommand>(c => c.UserName == UserName && c.Password == Password),
+        var handler = new Mock<ICommandHandler<LoginCommand, TokenDto>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.Is<LoginCommand>(c => c.UserName == UserName && c.Password == Password),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(TokenResult(succeeds));
-        using var host = WithMediator(mediator.Object);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -96,7 +96,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             await AssertError(response, HttpStatusCode.BadRequest, Failure);
         }
 
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     [Fact]
@@ -122,10 +122,10 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     {
         var messages = new List<string> { "تکمیل نام کاربری الزامی است!" };
         var exception = legacy ? new MultiplyMessageException(messages) : new MultipleMessageException(messages);
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
+        var handler = new Mock<ICommandHandler<LoginCommand, TokenDto>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(exception);
-        using var host = WithMediator(mediator.Object);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -136,7 +136,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var response = await client.PostAsync($"{AccountRoute}/Login", form);
 
         await AssertError(response, HttpStatusCode.BadRequest, messages[0]);
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     [Theory]
@@ -144,12 +144,12 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     [InlineData(false)]
     public async Task ChangePassword_binds_json_and_returns_no_content_or_an_error(bool succeeds)
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.Is<ChangePasswordCommand>(c =>
+        var handler = new Mock<ICommandHandler<ChangePasswordCommand>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.Is<ChangePasswordCommand>(c =>
                 c.CurrentPassword == Password && c.NewPassword == NewPassword &&
                 c.ConfirmNewPassword == NewPassword), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CommandResult(succeeds));
-        using var host = WithMediator(mediator.Object);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Other.Permission");
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
@@ -158,7 +158,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         });
 
         await AssertNoContentOrError(response, succeeds);
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     [Theory]
@@ -166,11 +166,11 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     [InlineData(false)]
     public async Task Refresh_binds_json_and_returns_the_wrapped_token_or_an_error(bool succeeds)
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.Is<RefreshTokenCommand>(c =>
+        var handler = new Mock<ICommandHandler<RefreshTokenCommand, TokenDto>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.Is<RefreshTokenCommand>(c =>
                 c.AccessToken == "old-access" && c.RefreshToken == "old-refresh"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(TokenResult(succeeds));
-        using var host = WithMediator(mediator.Object);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/Refresh", new
         {
@@ -192,7 +192,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             await AssertError(response, HttpStatusCode.BadRequest, Failure);
         }
 
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     [Theory]
@@ -201,17 +201,17 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     public async Task Revoke_binds_the_route_guid_and_returns_no_content_or_an_error(bool succeeds)
     {
         var userId = Guid.NewGuid();
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        mediator.Setup(m => m.Send(It.Is<RevokeTokenCommand>(c => c.UserId == userId),
+        var handler = new Mock<ICommandHandler<RevokeTokenCommand>>(MockBehavior.Strict);
+        handler.Setup(m => m.Handle(It.Is<RevokeTokenCommand>(c => c.UserId == userId),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(CommandResult(succeeds));
-        using var host = WithMediator(mediator.Object);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Account.Revoke");
         using var response = await client.PostAsync($"{AccountRoute}/Revoke/{userId}", null);
 
         await AssertNoContentOrError(response, succeeds);
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     [Theory]
@@ -219,15 +219,15 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     [InlineData("Other.Permission", HttpStatusCode.Forbidden)]
     public async Task Revoke_requires_identity_and_permission(string? permission, HttpStatusCode status)
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        using var host = WithMediator(mediator.Object);
+        var handler = new Mock<ICommandHandler<RevokeTokenCommand>>(MockBehavior.Strict);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         if (permission is not null)
             client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, permission);
         using var response = await client.PostAsync($"{AccountRoute}/Revoke/{Guid.NewGuid()}", null);
 
         await AssertError(response, status);
-        mediator.VerifyNoOtherCalls();
+        handler.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -241,11 +241,11 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         {
             ["SiteSettings:UseTokenClaim"] = useTokenClaim.ToString()
         });
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        var handler = new Mock<ICommandHandler<RevokeTokenCommand>>(MockBehavior.Strict);
         var lookup = new Mock<IRequestPermissionLookup>(MockBehavior.Strict);
         if (useTokenClaim)
         {
-            mediator.Setup(m => m.Send(It.Is<RevokeTokenCommand>(c => c.UserId == targetId),
+            handler.Setup(m => m.Handle(It.Is<RevokeTokenCommand>(c => c.UserId == targetId),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CommandResult(true));
         }
@@ -257,7 +257,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
 
         using var host = production.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            ReplaceMediator(services, mediator.Object);
+            ReplaceHandler(services, handler.Object);
             services.RemoveAll<IRequestPermissionLookup>();
             services.AddScoped(_ => lookup.Object);
         }));
@@ -270,28 +270,28 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         if (useTokenClaim)
         {
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-            mediator.VerifyAll();
+            handler.VerifyAll();
             lookup.VerifyNoOtherCalls();
         }
         else
         {
             await AssertError(response, HttpStatusCode.Forbidden, "شما مجوز دسترسی ندارید.");
             lookup.VerifyAll();
-            mediator.VerifyNoOtherCalls();
+            handler.VerifyNoOtherCalls();
         }
     }
 
     [Fact]
     public async Task Revoke_rejects_a_malformed_route_guid()
     {
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
-        using var host = WithMediator(mediator.Object);
+        var handler = new Mock<ICommandHandler<RevokeTokenCommand>>(MockBehavior.Strict);
+        using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Account.Revoke");
         using var response = await client.PostAsync($"{AccountRoute}/Revoke/invalid-guid", null);
 
         await AssertError(response, HttpStatusCode.BadRequest);
-        mediator.VerifyNoOtherCalls();
+        handler.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -383,11 +383,11 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
     public async Task Production_change_password_hides_exception_details(Type exceptionType)
     {
         using var production = new TestingApiFactory("Production");
-        var mediator = new Mock<IMediator>(MockBehavior.Strict);
+        var handler = new Mock<ICommandHandler<ChangePasswordCommand>>(MockBehavior.Strict);
         var exception = (Exception)Activator.CreateInstance(exceptionType, "disposable exception detail")!;
-        mediator.Setup(m => m.Send(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(exception);
+        handler.Setup(m => m.Handle(It.IsAny<ChangePasswordCommand>(), It.IsAny<CancellationToken>())).ThrowsAsync(exception);
         using var host = production.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            ReplaceMediator(services, mediator.Object)));
+            ReplaceHandler(services, handler.Object)));
         using var client = CreateClient(host);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueToken(host));
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
@@ -399,7 +399,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             await AssertError(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError.CleanString());
         else
             await AssertBearerChallenge(response);
-        mediator.VerifyAll();
+        handler.VerifyAll();
     }
 
     private static async Task AssertBearerChallenge(HttpResponseMessage response)
@@ -426,16 +426,16 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    private static void ReplaceMediator(IServiceCollection services, IMediator mediator)
+    private static void ReplaceHandler<THandler>(IServiceCollection services, THandler handler) where THandler : class
     {
-        services.RemoveAll<IMediator>();
-        services.AddSingleton(mediator);
+        services.RemoveAll<THandler>();
+        services.AddSingleton(handler);
     }
 
-    private WebApplicationFactory<Program> WithMediator(IMediator mediator) =>
+    private WebApplicationFactory<Program> WithHandler<THandler>(THandler handler) where THandler : class =>
         _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            ReplaceMediator(services, mediator);
+            ReplaceHandler(services, handler);
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = RevokeTestAuthenticationHandler.SchemeName;

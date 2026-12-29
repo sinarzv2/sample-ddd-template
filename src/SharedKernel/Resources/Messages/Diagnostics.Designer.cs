@@ -58,6 +58,15 @@ namespace Common.Resources.Messages {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to برای درخواست «{0}» فقط یک پردازشگر باید ثبت شود.
+        /// </summary>
+        public static string DuplicateRequestHandler {
+            get {
+                return ResourceManager.GetString("DuplicateRequestHandler", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to نوع سرویس «{0}» باید بسته باشد. نوع‌های جنریک باز را به‌صورت صریح ثبت کنید..
         /// </summary>
         public static string ServiceRequiresClosedType {

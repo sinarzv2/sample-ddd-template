@@ -13,7 +13,7 @@ using Infrastructure;
 using Infrastructure.Persistence;
 using Mapster;
 using MapsterMapper;
-using MediatR;
+using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
@@ -73,8 +73,8 @@ public sealed class DiscountCouponPersistenceTests
 
             observer.Reads.Clear();
             await using var reader = services.CreateAsyncScope();
-            var sender = reader.ServiceProvider.GetRequiredService<ISender>();
-            var found = await sender.Send(new GetDiscountCouponSummaryQuery(coupon.Id));
+            var handler = reader.ServiceProvider.GetRequiredService<IQueryHandler<GetDiscountCouponSummaryQuery, DiscountCouponSummary?>>();
+            var found = await handler.Handle(new GetDiscountCouponSummaryQuery(coupon.Id));
 
             Assert.True(found.IsSuccess);
             Assert.Equal(new DiscountCouponSummary
@@ -89,14 +89,14 @@ public sealed class DiscountCouponPersistenceTests
 
             observer.Reads.Clear();
             var missingId = Guid.NewGuid();
-            var missing = await sender.Send(new GetDiscountCouponSummaryQuery(missingId));
+            var missing = await handler.Handle(new GetDiscountCouponSummaryQuery(missingId));
             Assert.True(missing.IsSuccess);
             Assert.Null(missing.Data);
             AssertSummarySql(Assert.Single(observer.Reads), missingId);
 
             observer.Reads.Clear();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                sender.Send(new GetDiscountCouponSummaryQuery(coupon.Id), new CancellationToken(canceled: true)));
+                handler.Handle(new GetDiscountCouponSummaryQuery(coupon.Id), new CancellationToken(canceled: true)));
             Assert.Empty(observer.Reads);
             Assert.Empty(reader.ServiceProvider.GetRequiredService<ApplicationDbContext>().ChangeTracker.Entries());
         }, services => services.ConfigureDbContext<ApplicationDbContext>(options => options.AddInterceptors(observer)));
@@ -153,7 +153,7 @@ public sealed class DiscountCouponPersistenceTests
                 visibleAtPublication = await repository.FindByIdAsync(created.CouponId, token);
             });
 
-        var result = await writer.ServiceProvider.GetRequiredService<ISender>().Send(NewCreateCommand());
+        var result = await writer.ServiceProvider.GetRequiredService<ICommandHandler<CreateDiscountCouponCommand, CreatedDiscountCoupon>>().Handle(NewCreateCommand());
 
         Assert.True(result.IsSuccess);
         Assert.Equal(result.Data.Id, Assert.IsType<DiscountCoupon>(visibleAtPublication).Id);
@@ -176,9 +176,9 @@ public sealed class DiscountCouponPersistenceTests
     {
         await using var editor = services.CreateAsyncScope();
         await using var deleter = services.CreateAsyncScope();
-        var sender = editor.ServiceProvider.GetRequiredService<ISender>();
+        var handler = editor.ServiceProvider.GetRequiredService<ICommandHandler<CreateDiscountCouponCommand, CreatedDiscountCoupon>>();
         var create = NewCreateCommand();
-        var original = await sender.Send(create);
+        var original = await handler.Handle(create);
         Assert.True(original.IsSuccess);
         var stale = editor.ServiceProvider.GetRequiredService<ApplicationDbContext>().DiscountCoupons.Local.Single();
 
@@ -188,7 +188,7 @@ public sealed class DiscountCouponPersistenceTests
         await deleter.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChangesAsync();
 
         Assert.True(stale.Update(40, create.ValidDateFrom, create.ValidDateTo).IsSuccess);
-        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => sender.Send(create));
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => handler.Handle(create));
 
         await using var reader = services.CreateAsyncScope();
         Assert.Empty(await reader.ServiceProvider.GetRequiredService<ApplicationDbContext>().DiscountCoupons.ToListAsync());
@@ -209,7 +209,7 @@ public sealed class DiscountCouponPersistenceTests
             .Returns(async () => rowsAtPublication.AddRange(await readDb.Set<TestOutboxRow>()
                 .Select(row => row.CouponId).ToListAsync()));
 
-        var result = await writer.ServiceProvider.GetRequiredService<ISender>().Send(NewCreateCommand());
+        var result = await writer.ServiceProvider.GetRequiredService<ICommandHandler<CreateDiscountCouponCommand, CreatedDiscountCoupon>>().Handle(NewCreateCommand());
 
         Assert.True(result.IsSuccess);
         Assert.Equal(1, observer.SaveCount);
@@ -224,9 +224,9 @@ public sealed class DiscountCouponPersistenceTests
     {
         await using var writer = services.CreateAsyncScope();
         var command = NewCreateCommand(40);
-        var sender = writer.ServiceProvider.GetRequiredService<ISender>();
+        var handler = writer.ServiceProvider.GetRequiredService<ICommandHandler<CreateDiscountCouponCommand, CreatedDiscountCoupon>>();
 
-        var failure = await Assert.ThrowsAsync<DbUpdateException>(() => sender.Send(command));
+        var failure = await Assert.ThrowsAsync<DbUpdateException>(() => handler.Handle(command));
 
         var sqlError = Assert.IsType<SqlException>(failure.InnerException);
         Assert.Equal(547, sqlError.Number);
@@ -306,7 +306,7 @@ public sealed class DiscountCouponPersistenceTests
         await using var scope = services.CreateAsyncScope();
         await using var storage = OpenStorage(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
         var repository = scope.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
-        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+        var handler = scope.ServiceProvider.GetRequiredService<IQueryHandler<GetDiscountCouponSummaryQuery, DiscountCouponSummary?>>();
         var from = new DateTime(2020, 1, 1);
         var to = from.AddDays(1);
 
@@ -321,7 +321,7 @@ public sealed class DiscountCouponPersistenceTests
             Assert.Equal(Diagnostics.StoredDiscountPercentInvalid, failure.Message);
 
             var query = new GetDiscountCouponSummaryQuery(id);
-            var summaryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() => sender.Send(query));
+            var summaryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(query));
             Assert.Equal(failure.Message, summaryFailure.Message);
 
             using var body = new MemoryStream();
@@ -329,7 +329,8 @@ public sealed class DiscountCouponPersistenceTests
             http.Request.Path = "/api/test";
             http.Response.Body = body;
             var middleware = new CustomExceptionHandlerMiddleware(
-                request => sender.Send(query, request.RequestAborted), Mock.Of<IWebHostEnvironment>(),
+                async request => { await handler.Handle(query, request.RequestAborted); },
+                Mock.Of<IWebHostEnvironment>(),
                 NullLogger<CustomExceptionHandlerMiddleware>.Instance);
             await middleware.Invoke(http);
 
@@ -367,8 +368,8 @@ public sealed class DiscountCouponPersistenceTests
         Assert.Equal(message, trackedFailure.Message);
         Assert.Empty(db.DiscountCoupons.Local);
 
-        var summary = await scope.ServiceProvider.GetRequiredService<ISender>()
-            .Send(new GetDiscountCouponSummaryQuery(id));
+        var summary = await scope.ServiceProvider.GetRequiredService<IQueryHandler<GetDiscountCouponSummaryQuery, DiscountCouponSummary?>>()
+            .Handle(new GetDiscountCouponSummaryQuery(id));
         Assert.True(summary.IsSuccess);
         Assert.Equal(from, summary.Data!.ValidDateFrom);
         Assert.Equal(to, summary.Data.ValidDateTo);
@@ -396,9 +397,9 @@ public sealed class DiscountCouponPersistenceTests
                 () => db.DiscountCoupons.AsNoTracking().SingleAsync(coupon => coupon.Id == id));
             Assert.Equal(string.Format(Diagnostics.StoredDiscountCouponDateHasTime, field), failure.Message);
 
-            var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+            var handler = scope.ServiceProvider.GetRequiredService<IQueryHandler<GetDiscountCouponSummaryQuery, DiscountCouponSummary?>>();
             var summaryFailure = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => sender.Send(new GetDiscountCouponSummaryQuery(id)));
+                () => handler.Handle(new GetDiscountCouponSummaryQuery(id)));
             Assert.Equal(failure.Message, summaryFailure.Message);
         }
     });

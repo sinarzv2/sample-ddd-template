@@ -4,6 +4,8 @@ using System.Reflection.Emit;
 using Api.Extensions;
 using Application;
 using Application.Abstractions;
+using Application.Abstractions.Messaging;
+using Application.Accounts.Register;
 using Application.Accounts.GetClaims;
 using Application.Messaging;
 using Common.Resources.Messages;
@@ -23,7 +25,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using Scrutor;
-using SharedKernel.Results;
 using Xunit;
 
 namespace Api.IntegrationTests;
@@ -175,8 +176,13 @@ public sealed class ServiceConventionTests
         Assert.Single(scoped.GetServices<UserDataInitializer>());
         Assert.Empty(scoped.GetServices<Infrastructure.Permissions.RequestPermissionLookup>());
         Assert.Empty(scoped.GetServices<IRequestPermissionLookup>());
-        Assert.Empty(scoped.GetServices<IRequestHandler<GetClaimsByTypeQuery, FluentResult<List<ClaimDto>>>>());
-        Assert.Empty(scoped.GetServices<IValidator<GetClaimsByTypeQuery>>());
+        Type[] requestHandlerContracts =
+            [typeof(ICommandHandler<>), typeof(ICommandHandler<,>), typeof(IQueryHandler<>), typeof(IQueryHandler<,>)];
+        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType.IsGenericType &&
+            requestHandlerContracts.Contains(descriptor.ServiceType.GetGenericTypeDefinition()));
+        Assert.Empty(scoped.GetServices<ISender>());
+        Assert.Empty(scoped.GetServices<IMediator>());
+        Assert.Empty(scoped.GetServices<IValidator<RegisterUserCommand>>());
         var interceptors = scoped.GetRequiredService<DbContextOptions<ApplicationDbContext>>()
             .FindExtension<CoreOptionsExtension>()?.Interceptors;
         if (enableRedis)

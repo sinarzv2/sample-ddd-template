@@ -1,10 +1,9 @@
 using Application.Abstractions;
 using Application.Accounts.GetClaims;
-using Application.Common;
 using Application.Registration;
-using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Scrutor;
 
 namespace Application;
@@ -30,10 +29,8 @@ public static class DependencyInjection
             .UsingRegistrationStrategy(RegistrationStrategy.Throw)
             .AsSelfWithInterfaces(contract => contract == typeof(IRequestPermissionLookup))
             .WithScopedLifetime());
-        AddDomainEventServices(services);
-        services.AddMediatR(config => config.RegisterServicesFromAssembly(assembly));
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidateCommandBehavior<,>));
-        services.AddValidatorsFromAssembly(assembly);
+        services.AddRequestHandlers();
+        services.AddApplicationDomainEvents();
     }
 
     public static void AddApplicationDomainEvents(this IServiceCollection services)
@@ -45,6 +42,10 @@ public static class DependencyInjection
             config.TypeEvaluator = type => type.GetInterfaces().Any(contract =>
                 contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(INotificationHandler<>));
         });
+        services.RemoveAll<ISender>();
+        services.RemoveAll<IMediator>();
+        // MediatR normally aliases IPublisher to IMediator. Expose the notification entry point directly.
+        services.Replace(ServiceDescriptor.Transient<IPublisher, Mediator>());
     }
 
     private static void AddDomainEventServices(IServiceCollection services) =>
