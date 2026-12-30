@@ -12,11 +12,15 @@ internal sealed class OutboxMessage
     public Guid? LeaseOwner { get; set; }
     public DateTimeOffset? LeaseExpiresAtUtc { get; set; }
     public DateTimeOffset? ProcessedAtUtc { get; set; }
+    public DateTimeOffset? DeadLetteredAtUtc { get; set; }
     public OutboxFailureCode? LastFailureCode { get; set; }
 }
 
 // Persist a category only. Exception messages and transport responses may contain sensitive data.
 internal enum OutboxFailureCode
 {
-    DeliveryFailed = 1
+    DeliveryFailed = 1,
+    UnknownContract = 2,
+    InvalidPayload = 3,
+    Rejected = 4
 }

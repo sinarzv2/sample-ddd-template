@@ -313,11 +313,9 @@ Roll back the schema and application together. The down migration recreates the 
 
 ## Transactional outbox
 
-Apply `AddTransactionalOutbox` with `dotnet Api.dll --migrate` before starting API instances that use it. Give the runtime database identity insert permission on `OutboxMessages`. A successful password change commits the account update, refresh-session revocation and outbox row together. The commit is independent of a worker or broker.
+Apply `AddTransactionalOutbox` and `AddOutboxDispatch` with `dotnet Api.dll --migrate`. A successful password change commits the account update, refresh-session revocation and outbox row together. The existing domain-event handler logs after commit. Enable the hosted demo dispatcher with `SiteSettings__OutboxDispatcher__IsEnabled=true` after migrating. It defaults to off, and writes continue to enqueue messages while it is off.
 
-The application contract is `identity.password-changed`, schema version `1`. The event ID is the outbox primary key and stays the same when EF retries the same event. The JSON body contains `userId` and `occurredAtUtc`. The row starts due immediately and remains pending for a dispatcher. The existing local handler logs after commit. External delivery belongs to a dispatcher using the outbox row and its event ID for deduplication.
-
-An application rollback can leave the table in place and preserve queued messages. A build predating this migration stops enqueuing password-change notifications. The down migration drops the table and all queued or processed messages. Preserve any pending messages before a schema rollback if they still need delivery.
+The dispatcher explicitly registers `identity.password-changed` version `1`. The JSON body contains `userId` and `occurredAtUtc`. The process-local test transport records the last 256 delivery IDs. The durable demo consumer records a local effect and its receipt in one EF transaction. The [dispatcher runbook](docs/step-17f-outbox-dispatch.md) covers delivery guarantees, replay, retention and rollback.
 
 ## API V2 and migration from V1
 

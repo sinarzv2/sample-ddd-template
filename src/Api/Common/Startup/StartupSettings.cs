@@ -64,6 +64,14 @@ internal static class StartupSettings
         return identity;
     }
 
+    public static bool ReadOutboxDispatcherEnabled(IConfiguration configuration)
+    {
+        if (!bool.TryParse(configuration["SiteSettings:OutboxDispatcher:IsEnabled"] ?? "false", out var enabled))
+            throw InvalidSettings([Diagnostics.OutboxDispatcherSettingInvalid]);
+
+        return enabled;
+    }
+
     internal static (PermissionCacheSettings Cache, RedisSettings? Redis) ReadPermissionCache(
         IConfiguration configuration, RedisSettings? redis)
     {

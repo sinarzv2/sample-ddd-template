@@ -13,7 +13,7 @@ namespace Infrastructure.Migrations
     [DbContext(typeof(ApplicationDbContext))]
     partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261230194034_AddTransactionalOutbox";
+        public override string LastMigrationId => "20261230195100_AddOutboxDispatch";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -159,7 +159,7 @@ namespace Infrastructure.Migrations
 
                     b.HasKey("Value");
 
-                    b.ToTable("Genders", (string)null);
+                    b.ToTable("Genders");
 
                     b.HasData(
                         new
@@ -217,7 +217,7 @@ namespace Infrastructure.Migrations
                         .HasDatabaseName("RoleNameIndex")
                         .HasFilter("[NormalizedName] IS NOT NULL");
 
-                    b.ToTable("Roles", (string)null);
+                    b.ToTable("Roles");
                 });
 
             modelBuilder.Entity("Infrastructure.Identity.Persistence.IdentityUserRecord", b =>
@@ -332,7 +332,7 @@ namespace Infrastructure.Migrations
                         .HasDatabaseName("UserNameIndex")
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users");
                 });
 
             modelBuilder.Entity("Infrastructure.Identity.Persistence.RoleClaimRecord", b =>
@@ -375,7 +375,7 @@ namespace Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("[ClaimType] IS NOT NULL AND [ClaimValue] IS NOT NULL");
 
-                    b.ToTable("RoleClaims", (string)null);
+                    b.ToTable("RoleClaims");
                 });
 
             modelBuilder.Entity("Infrastructure.Identity.Persistence.UserClaimRecord", b =>
@@ -418,7 +418,7 @@ namespace Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("[ClaimType] IS NOT NULL AND [ClaimValue] IS NOT NULL");
 
-                    b.ToTable("UserClaims", (string)null);
+                    b.ToTable("UserClaims");
                 });
 
             modelBuilder.Entity("Infrastructure.Identity.Persistence.UserLoginRecord", b =>
@@ -455,7 +455,7 @@ namespace Infrastructure.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("UserLogins", (string)null);
+                    b.ToTable("UserLogins");
                 });
 
             modelBuilder.Entity("Infrastructure.Identity.Persistence.UserRoleRecord", b =>
@@ -486,7 +486,7 @@ namespace Infrastructure.Migrations
 
                     b.HasIndex("RoleId");
 
-                    b.ToTable("UserRoles", (string)null);
+                    b.ToTable("UserRoles");
                 });
 
             modelBuilder.Entity("Infrastructure.Identity.Persistence.UserTokenRecord", b =>
@@ -521,7 +521,22 @@ namespace Infrastructure.Migrations
 
                     b.HasKey("UserId", "LoginProvider", "Name");
 
-                    b.ToTable("UserTokens", (string)null);
+                    b.ToTable("UserTokens");
+                });
+
+            modelBuilder.Entity("Infrastructure.Persistence.Outbox.OutboxConsumerReceipt", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ConsumerName")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)");
+
+                    b.HasKey("MessageId", "ConsumerName");
+
+                    b.ToTable("OutboxConsumerReceipts");
                 });
 
             modelBuilder.Entity("Infrastructure.Persistence.Outbox.OutboxMessage", b =>
@@ -533,6 +548,9 @@ namespace Infrastructure.Migrations
                         .HasColumnType("int");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("DeadLetteredAtUtc")
                         .HasColumnType("datetimeoffset");
 
                     b.Property<int?>("LastFailureCode")
@@ -565,9 +583,30 @@ namespace Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ProcessedAtUtc", "NextAttemptAtUtc", "LeaseExpiresAtUtc");
+                    b.HasIndex("ProcessedAtUtc", "DeadLetteredAtUtc", "NextAttemptAtUtc", "LeaseExpiresAtUtc");
 
                     b.ToTable("OutboxMessages");
+                });
+
+            modelBuilder.Entity("Infrastructure.Persistence.Outbox.PasswordChangedDemoEffect", b =>
+                {
+                    var id = b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId");
+
+                    b.ToTable("PasswordChangedDemoEffects");
                 });
 
             modelBuilder.Entity("Domain.Aggregates.Cities.City", b =>

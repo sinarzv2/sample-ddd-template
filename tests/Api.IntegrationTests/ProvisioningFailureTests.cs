@@ -17,6 +17,10 @@ public sealed class ProvisioningFailureTests
     }
 
     [Fact]
+    public Task Invalid_replay_id_is_rejected_without_echoing_it() =>
+        AssertFailure(["--replay-outbox", "private-argument"], Diagnostics.OutboxReplayArgumentsInvalid);
+
+    [Fact]
     public async Task Invalid_sql_options_report_the_key_without_the_value()
     {
         await AssertFailure(["--migrate"],

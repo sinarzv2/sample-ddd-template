@@ -587,5 +587,35 @@ namespace Common.Resources.Messages {
                 return ResourceManager.GetString("PermissionCacheScriptMissing", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to چرخهٔ پردازش صف خروجی کامل نشد. پردازش دوباره تلاش می‌شود.
+        /// </summary>
+        public static string OutboxDispatcherFailed => ResourceManager.GetString("OutboxDispatcherFailed", resourceCulture);
+
+        /// <summary>
+        ///   Looks up a localized string similar to تحویل پیام صف خروجی ناموفق بود.
+        /// </summary>
+        public static string OutboxDeliveryFailed => ResourceManager.GetString("OutboxDeliveryFailed", resourceCulture);
+
+        /// <summary>
+        ///   Looks up a localized string similar to مقدار تنظیم فعال‌سازی پردازش صف خروجی باید درست یا نادرست باشد.
+        /// </summary>
+        public static string OutboxDispatcherSettingInvalid => ResourceManager.GetString("OutboxDispatcherSettingInvalid", resourceCulture);
+
+        /// <summary>
+        ///   Looks up a localized string similar to برای بازپخش صف خروجی، شناسهٔ معتبر پیام را وارد کنید.
+        /// </summary>
+        public static string OutboxReplayArgumentsInvalid => ResourceManager.GetString("OutboxReplayArgumentsInvalid", resourceCulture);
+
+        /// <summary>
+        ///   Looks up a localized string similar to پیام برای بازپخش در صف قرار گرفت.
+        /// </summary>
+        public static string OutboxReplayQueued => ResourceManager.GetString("OutboxReplayQueued", resourceCulture);
+
+        /// <summary>
+        ///   Looks up a localized string similar to پیام متوقف‌شده و قابل بازپخش با این شناسه یافت نشد.
+        /// </summary>
+        public static string OutboxReplayUnavailable => ResourceManager.GetString("OutboxReplayUnavailable", resourceCulture);
     }
 }

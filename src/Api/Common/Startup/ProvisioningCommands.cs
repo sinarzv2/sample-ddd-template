@@ -8,6 +8,7 @@ using Domain.Aggregates.Identity;
 using Infrastructure;
 using Infrastructure.Configuration;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Outbox;
 using Infrastructure.Seeding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -19,20 +20,24 @@ internal static class ProvisioningCommands
     private const string Migrate = "--migrate";
     private const string Bootstrap = "--bootstrap";
     private const string BootstrapAdmin = "--bootstrap-admin";
+    private const string ReplayOutbox = "--replay-outbox";
 
     public static bool IsCommand(string[] args) =>
-        args.FirstOrDefault() is Migrate or Bootstrap or BootstrapAdmin;
+        args.FirstOrDefault() is Migrate or Bootstrap or BootstrapAdmin or ReplayOutbox;
 
     public static async Task<int> RunAsync(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
-        if (args.Length != 1)
+        var command = args[0];
+        var replay = command == ReplayOutbox;
+        var messageId = Guid.Empty;
+        if (replay ? args.Length != 2 || !Guid.TryParse(args[1], out messageId) || messageId == Guid.Empty
+                   : args.Length != 1)
         {
-            Console.Error.WriteLine(Diagnostics.ProvisioningArgumentsInvalid);
+            Console.Error.WriteLine(replay ? Diagnostics.OutboxReplayArgumentsInvalid : Diagnostics.ProvisioningArgumentsInvalid);
             return 1;
         }
 
-        var command = args[0];
         try
         {
             var builder = WebApplication.CreateBuilder();
@@ -43,7 +48,7 @@ internal static class ProvisioningCommands
             (PermissionCacheSettings Cache, RedisSettings? Redis)? permission = null;
             try
             {
-                identity = StartupSettings.ReadProvisioning(builder.Configuration, command != Migrate);
+                identity = StartupSettings.ReadProvisioning(builder.Configuration, command is Bootstrap or BootstrapAdmin);
                 admin = command == BootstrapAdmin ? ReadAdmin(builder.Configuration) : null;
                 if (identity is not null)
                     permission = StartupSettings.ReadPermissionCache(builder.Configuration, redis: null);
@@ -82,6 +87,20 @@ internal static class ProvisioningCommands
             if ((await database.GetPendingMigrationsAsync()).Any())
             {
                 Console.Error.WriteLine(Diagnostics.ProvisioningMigrationsRequired);
+                return 1;
+            }
+
+            if (replay)
+            {
+                var queued = await services.GetRequiredService<IOutboxReplay>()
+                    .ReplayAsync(messageId, app.Lifetime.ApplicationStopping);
+                if (queued)
+                {
+                    Console.WriteLine(Diagnostics.OutboxReplayQueued);
+                    return 0;
+                }
+
+                Console.Error.WriteLine(Diagnostics.OutboxReplayUnavailable);
                 return 1;
             }
 

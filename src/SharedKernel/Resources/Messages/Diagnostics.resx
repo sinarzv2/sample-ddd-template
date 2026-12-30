@@ -184,4 +184,22 @@
   <data name="PermissionCacheScriptMissing" xml:space="preserve">
     <value>اسکریپت تعبیه‌شدهٔ کش مجوزها «{0}» در اسمبلی زیرساخت یافت نشد.</value>
   </data>
+  <data name="OutboxDispatcherFailed" xml:space="preserve">
+    <value>چرخهٔ پردازش صف خروجی کامل نشد. پردازش دوباره تلاش می‌شود.</value>
+  </data>
+  <data name="OutboxDeliveryFailed" xml:space="preserve">
+    <value>تحویل پیام صف خروجی ناموفق بود.</value>
+  </data>
+  <data name="OutboxDispatcherSettingInvalid" xml:space="preserve">
+    <value>مقدار تنظیم فعال‌سازی پردازش صف خروجی باید درست یا نادرست باشد.</value>
+  </data>
+  <data name="OutboxReplayArgumentsInvalid" xml:space="preserve">
+    <value>برای بازپخش صف خروجی، شناسهٔ معتبر پیام را وارد کنید.</value>
+  </data>
+  <data name="OutboxReplayQueued" xml:space="preserve">
+    <value>پیام برای بازپخش در صف قرار گرفت.</value>
+  </data>
+  <data name="OutboxReplayUnavailable" xml:space="preserve">
+    <value>پیام متوقف‌شده و قابل بازپخش با این شناسه یافت نشد.</value>
+  </data>
 </root>

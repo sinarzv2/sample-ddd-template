@@ -33,6 +33,8 @@ builder.Services.Configure<SiteSettings>(options =>
 builder.Services.AddApplication();
 builder.Services.AddApiCurrentUser();
 builder.Services.AddInfrastructurePersistence(builder.Configuration.GetConnectionString("SqlServer"));
+if (StartupSettings.ReadOutboxDispatcherEnabled(builder.Configuration))
+    builder.Services.AddInfrastructureOutboxDispatcher();
 builder.Services.AddInfrastructureIdentity(siteSettings.IdentitySettings);
 builder.Services.AddInfrastructureDistributedCache(siteSettings.RedisSettings);
 var (permissionCache, permissionRedis) = StartupSettings.ReadPermissionCache(builder.Configuration, siteSettings.RedisSettings);

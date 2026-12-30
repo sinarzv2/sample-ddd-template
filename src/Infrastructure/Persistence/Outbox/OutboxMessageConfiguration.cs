@@ -11,6 +11,9 @@ internal sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outb
         builder.HasKey(message => message.Id);
         builder.Property(message => message.Id).ValueGeneratedNever();
         builder.Property(message => message.Type).HasMaxLength(128).IsUnicode(false);
-        builder.HasIndex(message => new { message.ProcessedAtUtc, message.NextAttemptAtUtc, message.LeaseExpiresAtUtc });
+        builder.HasIndex(message => new
+        {
+            message.ProcessedAtUtc, message.DeadLetteredAtUtc, message.NextAttemptAtUtc, message.LeaseExpiresAtUtc
+        });
     }
 }

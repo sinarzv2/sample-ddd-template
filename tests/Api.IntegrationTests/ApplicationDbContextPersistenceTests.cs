@@ -21,6 +21,7 @@ namespace Api.IntegrationTests;
 public sealed class ApplicationDbContextPersistenceTests
 {
     private const string OutboxMigration = "20261230194034_AddTransactionalOutbox";
+    private const string DispatchMigration = "20261230195100_AddOutboxDispatch";
 
     [Fact]
     public void SqlServerModel_AuditsMappedEntitiesAndMatchesMigrationSnapshot()
@@ -40,12 +41,13 @@ public sealed class ApplicationDbContextPersistenceTests
 
         Assert.Equal(new[]
         {
-            "20230806105228_init", "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions", OutboxMigration
+            "20230806105228_init", "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions",
+            OutboxMigration, DispatchMigration
         }, db.Database.GetMigrations());
 
         var migrations = db.GetService<IMigrationsAssembly>();
         var snapshot = migrations.ModelSnapshot!;
-        var latest = migrations.CreateMigration(migrations.Migrations[OutboxMigration],
+        var latest = migrations.CreateMigration(migrations.Migrations[DispatchMigration],
             db.Database.ProviderName!);
         var initializer = db.GetService<IModelRuntimeInitializer>();
         var current = db.GetService<IDesignTimeModel>().Model;

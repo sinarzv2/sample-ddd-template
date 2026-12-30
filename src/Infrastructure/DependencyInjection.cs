@@ -1,6 +1,7 @@
 using System.Reflection;
 using Application.Abstractions;
 using Application.Abstractions.Persistence;
+using Application.Accounts.ChangePassword;
 using Application.Registration;
 using Infrastructure.Configuration;
 using Infrastructure.Identity;
@@ -8,11 +9,13 @@ using Infrastructure.Identity.Persistence;
 using Infrastructure.Mapping;
 using Infrastructure.Permissions;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Outbox;
 using Infrastructure.Registration;
 using MapsterMapper;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Scrutor;
@@ -30,6 +33,8 @@ public static class DependencyInjection
 
     public static void AddInfrastructurePersistence(this IServiceCollection services, string? connectionString)
     {
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<OutboxPolicy>();
         services.AddSingleton(_ => InfrastructureMappings.Create());
         services.AddScoped<IMapper, ServiceMapper>();
 
@@ -41,6 +46,14 @@ public static class DependencyInjection
         });
         services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<ApplicationDbContext>());
         AddPersistenceConventions(services, typeof(DependencyInjection).Assembly);
+    }
+
+    public static void AddInfrastructureOutboxDispatcher(this IServiceCollection services)
+    {
+        services.TryAddSingleton<ILocalOutboxTransport, LocalOutboxTransport>();
+        services.AddKeyedScoped<IOutboxHandler, PasswordChangedOutboxHandler>(
+            (PasswordChangedV1.MessageType, PasswordChangedV1.SchemaVersion));
+        services.AddHostedService<OutboxDispatcher>();
     }
 
     internal static void AddPersistenceConventions(IServiceCollection services, Assembly assembly)
