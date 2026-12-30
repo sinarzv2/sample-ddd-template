@@ -85,6 +85,9 @@
   <data name="PermissionCacheRedisRequired" xml:space="preserve">
     <value>کش مجوزها مستلزم فعال‌بودن SiteSettings:RedisSettings:IsEnabled است.</value>
   </data>
+  <data name="PermissionCacheRetryDelaysInvalid" xml:space="preserve">
+    <value>در SiteSettings:PermissionCache مقدار MinRetryDelayMilliseconds باید مثبت و مقدار MaxRetryDelayMilliseconds باید بزرگ‌تر از یا مساوی آن باشد.</value>
+  </data>
   <data name="PermissionCacheTtlInvalid" xml:space="preserve">
     <value>مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید مثبت باشد.</value>
   </data>

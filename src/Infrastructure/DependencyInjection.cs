@@ -123,7 +123,8 @@ public static class DependencyInjection
         options.ConnectRetry = 0;
         services.AddSingleton(provider => new RedisPermissionCache(options, redis!.InstanceName ?? "",
             environment.ApplicationName, environment.EnvironmentName, TimeSpan.FromSeconds(settings.AbsoluteTtlSeconds),
-            provider.GetRequiredService<ILogger<RedisPermissionCache>>()));
+            provider.GetRequiredService<ILogger<RedisPermissionCache>>(), settings.MinRetryDelayMilliseconds,
+            settings.MaxRetryDelayMilliseconds));
         services.AddSingleton<IEffectivePermissionCache>(provider => provider.GetRequiredService<RedisPermissionCache>());
         services.AddSingleton<PermissionChangeInterceptor>();
         services.AddSingleton<PermissionCommitInterceptor>();

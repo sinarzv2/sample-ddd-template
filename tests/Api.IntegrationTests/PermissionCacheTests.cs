@@ -1,7 +1,9 @@
 using Application.Accounts.GetClaims;
 using Asp.Versioning;
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
@@ -16,6 +18,7 @@ using SharedKernel.Results;
 using Infrastructure.Configuration;
 using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Permissions;
 using Infrastructure.Persistence;
 using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Identity;
@@ -28,6 +31,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using StackExchange.Redis;
 using Xunit;
 using LegacyPermissionLookup = Infrastructure.Permissions.RequestPermissionLookup;
@@ -312,27 +316,153 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 
     [PermissionServicesFact]
-    public async Task Concurrent_misses_coalesce_across_two_hosts()
+    public async Task Cold_and_warm_lookup_contention_across_two_hosts()
     {
         await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
-        var before = _sql.Snapshot;
+        await Check(_client, HttpStatusCode.OK);
+        await Check(_other, HttpStatusCode.OK);
+        var cache = _second.Services.GetRequiredService<RedisPermissionCache>();
+        var token = TestContext.Current.CancellationToken;
+
+        for (var round = 1; round <= 3; round++)
+        {
+            foreach (var count in round == 2 ? new[] { 100, 25 } : new[] { 25, 100 })
+            {
+                await cache.InvalidateAsync(false, [_userId]);
+                await MeasureBurst(round, count, cold: true);
+            }
+
+            await MeasureBurst(round, 100, cold: false);
+        }
+
+        async Task MeasureBurst(int round, int count, bool cold)
+        {
+            var before = _sql.Snapshot;
+            var redisBefore = await RedisScriptCalls();
+            var delay = cold ? _gate.HoldNext() : null;
+            var requests = new List<Task<double>>(count) { Read(0) };
+            try
+            {
+                if (delay is not null)
+                    await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                requests.AddRange(Enumerable.Range(1, count - 1).Select(Read));
+                if (delay is not null)
+                {
+                    await Task.Delay(250, token);
+                    Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
+                }
+            }
+            finally
+            {
+                delay?.Resume.TrySetResult();
+                await Task.WhenAll(requests);
+            }
+
+            var timings = requests.Select(request => request.Result).Order().ToArray();
+            var sql = _sql.Snapshot.Permission - before.Permission;
+            var redis = await RedisScriptCalls() - redisBefore;
+            Assert.Equal(cold ? 1 : 0, sql);
+            Assert.Equal(0, _sql.Snapshot.Other - before.Other);
+            if (!cold)
+                Assert.Equal(count, redis);
+            var phase = cold ? "cold" : "warm";
+            _output.WriteLine(FormattableString.Invariant(
+                $"17B round={round} {phase} n={count} p95={timings[(int)Math.Ceiling(count * .95) - 1]:F3}ms Redis={redis} SQL={sql}"));
+        }
+
+        async Task<double> Read(int index)
+        {
+            var started = Stopwatch.GetTimestamp();
+            await Check(index % 2 == 0 ? _client : _other, HttpStatusCode.OK);
+            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+    }
+
+    [PermissionServicesFact]
+    public async Task Stalled_refill_caps_wait_honors_cancellation_and_cannot_publish_after_lease_loss()
+    {
+        const int ttlSeconds = 2;
+        var first = CreateHost(ttlSeconds: ttlSeconds, retryDelayMs: 10_000);
+        var second = CreateHost(ttlSeconds: ttlSeconds, retryDelayMs: 10_000);
+        using var ownerClient = CreateClient(first);
+        using var followerClient = CreateClient(second);
+        await Check(ownerClient, HttpStatusCode.Forbidden);
+        await Check(followerClient, HttpStatusCode.Forbidden);
+        await ChangeUser(second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+
+        var measurements = new ConcurrentQueue<(string Name, double Value, int TagCount)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, active) =>
+        {
+            if (instrument.Meter.Name == RedisPermissionCache.MeterName)
+                active.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+            measurements.Enqueue((instrument.Name, value, tags.Length)));
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+            measurements.Enqueue((instrument.Name, value, tags.Length)));
+        listener.Start();
+
+        var token = TestContext.Current.CancellationToken;
+        var cache = second.Services.GetRequiredService<RedisPermissionCache>();
+        var environment = second.Services.GetRequiredService<IHostEnvironment>();
+        var keys = new PermissionCacheKeys($"{_instance}-{ttlSeconds}", environment.ApplicationName, environment.EnvironmentName);
+        var entry = keys.ScriptKeys(_userId, WeatherClaim.Type)[2];
+        var before = _sql.Snapshot.Permission;
         var delay = _gate.HoldNext();
-        var first = Check(_client, HttpStatusCode.OK);
-        await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var followers = Enumerable.Range(0, 24)
-            .Select(i => Check(i % 2 == 0 ? _client : _other, HttpStatusCode.OK)).ToArray();
+        var owner = Check(ownerClient, HttpStatusCode.Forbidden);
         try
         {
-            await Task.Delay(150);
-            Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
+            await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var redisBefore = await RedisScriptCalls();
+            var canceled = cache.GetAsync(_userId, WeatherClaim.Type,
+                _ => throw new InvalidOperationException("A canceled follower must not refill."), cancellation.Token);
+            var started = Stopwatch.StartNew();
+            try
+            {
+                while (await RedisScriptCalls() == redisBefore && started.Elapsed < TimeSpan.FromSeconds(1))
+                    await Task.Delay(10, token);
+                Assert.Equal(redisBefore + 1, await RedisScriptCalls());
+            }
+            finally
+            {
+                await cancellation.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled.WaitAsync(TimeSpan.FromSeconds(1), token));
+            }
+
+            // Revoke directly through EF to exercise lease expiry independently of generation invalidation.
+            await using var scope = second.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.Equal(1, await db.UserClaims.Where(claim => claim.UserId == _userId && claim.ClaimType == WeatherClaim.Type)
+                .ExecuteDeleteAsync(token));
+
+            redisBefore = await RedisScriptCalls();
+            started.Restart();
+            await Check(followerClient, HttpStatusCode.Forbidden).WaitAsync(TimeSpan.FromSeconds(5), token);
+            Assert.Equal(redisBefore + 1, await RedisScriptCalls());
+            Assert.Equal(2, _sql.Snapshot.Permission - before);
+            Assert.False(await _redis.GetDatabase().KeyExistsAsync(entry));
+            _output.WriteLine(FormattableString.Invariant($"17B stalled follower={started.Elapsed.TotalMilliseconds:F3}ms Redis=1 fallback SQL=1"));
         }
         finally
         {
             delay.Resume.TrySetResult();
+            await owner;
         }
-        await Task.WhenAll(followers.Append(first));
-        Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
-        _output.WriteLine("Concurrent cold requests across two hosts: 25. Permission SQL: 1.");
+
+        Assert.Equal(3, _sql.Snapshot.Permission - before);
+        Assert.False(await _redis.GetDatabase().KeyExistsAsync(entry));
+        Assert.All(measurements, measurement => Assert.Equal(0, measurement.TagCount));
+        Assert.Equal(2, measurements.Count(measurement => measurement.Name == "permission_cache.wait.duration"));
+        Assert.DoesNotContain(measurements, measurement => measurement.Name == "permission_cache.retries");
+        Assert.Equal(2, measurements.Where(item => item.Name == "permission_cache.timeout_fallbacks").Sum(item => item.Value));
+        Assert.Equal(1, measurements.Where(item => item.Name == "permission_cache.sql_refills").Sum(item => item.Value));
+
+        await Check(followerClient, HttpStatusCode.Forbidden);
+        await Check(ownerClient, HttpStatusCode.Forbidden);
+        Assert.Equal(4, _sql.Snapshot.Permission - before);
     }
 
     [PermissionServicesFact]
@@ -414,7 +544,8 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(0, permissionReads);
     }
 
-    private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30, bool useTokenClaim = false)
+    private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30,
+        bool useTokenClaim = false, int? retryDelayMs = null)
     {
         var sql = new SqlConnectionStringBuilder(SqlEndpoint)
         {
@@ -425,7 +556,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         var redis = ConfigurationOptions.Parse(RedisEndpoint);
         redis.AsyncTimeout = 500;
         redis.ConnectTimeout = 1000;
-        var factory = new TestingApiFactory("Testing", new Dictionary<string, string?>
+        var settings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:SqlServer"] = sql.ConnectionString,
             ["SiteSettings:JwtSettings:SecretKey"] = _secret,
@@ -436,7 +567,13 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             ["SiteSettings:RedisSettings:InstanceName"] = $"{_instance}-{ttlSeconds}",
             ["SiteSettings:PermissionCache:IsEnabled"] = cacheEnabled.ToString(),
             ["SiteSettings:PermissionCache:AbsoluteTtlSeconds"] = ttlSeconds.ToString()
-        });
+        };
+        if (retryDelayMs is int delay)
+        {
+            settings["SiteSettings:PermissionCache:MinRetryDelayMilliseconds"] = delay.ToString();
+            settings["SiteSettings:PermissionCache:MaxRetryDelayMilliseconds"] = delay.ToString();
+        }
+        var factory = new TestingApiFactory("Testing", settings);
         var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             var options = services.Single(service => service.ServiceType == typeof(DbContextOptions<ApplicationDbContext>));

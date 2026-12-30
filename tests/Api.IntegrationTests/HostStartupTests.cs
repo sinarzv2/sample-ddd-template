@@ -137,6 +137,26 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.DoesNotContain(invalidValue, error.ToString());
     }
 
+    [Theory]
+    [InlineData(0, 150)]
+    [InlineData(-1, 150)]
+    [InlineData(15, 0)]
+    [InlineData(150, 149)]
+    public void Permission_cache_rejects_invalid_retry_delays_at_startup(int minimum, int maximum)
+    {
+        using var host = new TestingApiFactory("Testing", new Dictionary<string, string?>
+        {
+            ["SiteSettings:RedisSettings:IsEnabled"] = "true",
+            ["SiteSettings:RedisSettings:Connection"] = "127.0.0.1:1",
+            ["SiteSettings:PermissionCache:IsEnabled"] = "true",
+            ["SiteSettings:PermissionCache:MinRetryDelayMilliseconds"] = minimum.ToString(),
+            ["SiteSettings:PermissionCache:MaxRetryDelayMilliseconds"] = maximum.ToString()
+        });
+
+        var error = Assert.Throws<OptionsValidationException>(() => _ = host.Services);
+        Assert.Equal(Diagnostics.PermissionCacheRetryDelaysInvalid, Assert.Single(error.Failures));
+    }
+
     [Fact]
     public void Infrastructure_registers_the_internal_permission_reader_as_scoped()
     {

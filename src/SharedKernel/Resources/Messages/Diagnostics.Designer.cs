@@ -301,6 +301,15 @@ namespace Common.Resources.Messages {
         }
 
         /// <summary>
+        ///   Looks up a localized Persian configuration error for permission cache retry delays.
+        /// </summary>
+        public static string PermissionCacheRetryDelaysInvalid {
+            get {
+                return ResourceManager.GetString("PermissionCacheRetryDelaysInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید مثبت باشد.
         /// </summary>
         public static string PermissionCacheTtlInvalid {

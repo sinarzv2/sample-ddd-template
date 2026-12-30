@@ -77,6 +77,9 @@ internal static class StartupSettings
 
             if (cache.AbsoluteTtlSeconds <= 0)
                 errors.Add(Diagnostics.PermissionCacheTtlInvalid);
+
+            if (cache.MinRetryDelayMilliseconds <= 0 || cache.MaxRetryDelayMilliseconds < cache.MinRetryDelayMilliseconds)
+                errors.Add(Diagnostics.PermissionCacheRetryDelaysInvalid);
         }
 
         ThrowIfInvalid(errors);
