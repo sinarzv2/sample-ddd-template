@@ -18,6 +18,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
     private static readonly Counter<long> Retries = CacheMeter.CreateCounter<long>("permission_cache.retries");
     private static readonly Counter<long> TimeoutFallbacks = CacheMeter.CreateCounter<long>("permission_cache.timeout_fallbacks");
     private static readonly Counter<long> SqlRefills = CacheMeter.CreateCounter<long>("permission_cache.sql_refills");
+    private static readonly Counter<long> InvalidationFailures = CacheMeter.CreateCounter<long>("permission_cache.invalidation.failures");
 
     private static readonly string LookupScript = ReadScript("Infrastructure.Permissions.Scripts.Lookup.lua");
     private static readonly string PublishScript = ReadScript("Infrastructure.Permissions.Scripts.Publish.lua");
@@ -48,6 +49,10 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
     internal RedisPermissionCache(ConfigurationOptions redis, string instance, string application,
         string environment, TimeSpan ttl, ILogger<RedisPermissionCache> logger, int minRetryDelayMs, int maxRetryDelayMs)
     {
+        if (ttl < TimeSpan.FromMilliseconds(1) || ttl > TimeSpan.FromSeconds(PermissionCacheSettings.MaxAbsoluteTtlSeconds))
+            throw new ArgumentOutOfRangeException(nameof(ttl),
+                string.Format(Diagnostics.PermissionCacheLifetimeOutOfRange, PermissionCacheSettings.MaxAbsoluteTtlSeconds));
+
         if (minRetryDelayMs <= 0 || maxRetryDelayMs < minRetryDelayMs)
             throw new ArgumentException(Diagnostics.PermissionCacheRetryDelaysInvalid);
 
@@ -169,18 +174,36 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         return snapshot.IsExpired ? null : snapshot;
     }
 
-    internal async Task InvalidateAsync(bool allUsers, IReadOnlyCollection<Guid> userIds)
+    /// <summary>Invalidates effective permissions for known users after the writer confirms its SQL commit.</summary>
+    /// <returns>Whether Redis acknowledged the invalidation, or there were no users to invalidate.</returns>
+    public Task<bool> InvalidateUsersAfterCommitAsync(IReadOnlyCollection<Guid> userIds)
     {
+        ArgumentNullException.ThrowIfNull(userIds);
+        return InvalidateAfterCommitAsync(false, userIds);
+    }
+
+    /// <summary>Invalidates effective permissions across this cache namespace after the writer confirms its SQL commit.</summary>
+    /// <returns>Whether Redis acknowledged the invalidation.</returns>
+    public Task<bool> InvalidateAllAfterCommitAsync() => InvalidateAfterCommitAsync(true, []);
+
+    private async Task<bool> InvalidateAfterCommitAsync(bool allUsers, IReadOnlyCollection<Guid> userIds)
+    {
+        RedisKey[] keys = allUsers ? [_keys.SharedGeneration] : userIds.Distinct().Select(_keys.UserGeneration).ToArray();
+        if (keys.Length == 0)
+            return true;
+
+        var scope = allUsers ? "all" : "users";
         try
         {
             var db = (await _connection.Value.ConfigureAwait(false)).GetDatabase();
-            var keys = allUsers ? new[] { _keys.SharedGeneration } : userIds.Select(_keys.UserGeneration).ToArray();
             await db.KeyDeleteAsync(keys).ConfigureAwait(false);
+            return true;
         }
         catch (Exception exception) when (exception is RedisException or RedisTimeoutException)
         {
-            _logger.LogError("Permission invalidation failed after SQL commit ({ExceptionType}). " +
-                "Existing permission snapshots can remain visible until their absolute TTL.", exception.GetType().Name);
+            InvalidationFailures.Add(1, new KeyValuePair<string, object?>("scope", scope));
+            _logger.LogError("{Message}", string.Format(Diagnostics.PermissionCacheInvalidationFailed, scope, exception.GetType().Name));
+            return false;
         }
     }
 

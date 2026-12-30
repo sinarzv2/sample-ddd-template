@@ -75,8 +75,8 @@ internal static class StartupSettings
             if (!redis.IsEnabled)
                 errors.Add(Diagnostics.PermissionCacheRedisRequired);
 
-            if (cache.AbsoluteTtlSeconds <= 0)
-                errors.Add(Diagnostics.PermissionCacheTtlInvalid);
+            if (cache.AbsoluteTtlSeconds is < 1 or > PermissionCacheSettings.MaxAbsoluteTtlSeconds)
+                errors.Add(string.Format(Diagnostics.PermissionCacheTtlInvalid, PermissionCacheSettings.MaxAbsoluteTtlSeconds));
 
             if (cache.MinRetryDelayMilliseconds <= 0 || cache.MaxRetryDelayMilliseconds < cache.MinRetryDelayMilliseconds)
                 errors.Add(Diagnostics.PermissionCacheRetryDelaysInvalid);

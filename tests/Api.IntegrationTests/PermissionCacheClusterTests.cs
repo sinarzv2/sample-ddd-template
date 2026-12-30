@@ -274,7 +274,7 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
 
         // Restoring write access alone leaves the missed generations in place.
         await Task.WhenAll(affected.Select(user => Check(user, true)));
-        await layout.For(first).InvalidateAsync(true, []);
+        await layout.For(first).InvalidateAllAfterCommitAsync();
         await Check(first, false);
         var remaining = ttl + TimeSpan.FromMilliseconds(250) - warmed.Elapsed;
         if (remaining > TimeSpan.Zero)
@@ -395,10 +395,10 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
 
         public RedisPermissionCache For(Guid user) => _caches[Bucket(user, _caches.Length)];
 
-        public Task InvalidateAll() => Task.WhenAll(_caches.Select(cache => cache.InvalidateAsync(true, [])));
+        public Task InvalidateAll() => Task.WhenAll(_caches.Select(cache => cache.InvalidateAllAfterCommitAsync()));
 
         public Task InvalidateUsers(IEnumerable<Guid> users) => Task.WhenAll(users.GroupBy(user => Bucket(user, _caches.Length))
-            .Select(group => _caches[group.Key].InvalidateAsync(false, group.ToArray())));
+            .Select(group => _caches[group.Key].InvalidateUsersAfterCommitAsync(group.ToArray())));
 
         public Task ClearBenchmarkKeys(IDatabase db, IEnumerable<Guid> users) =>
             Task.WhenAll(users.GroupBy(user => Bucket(user, Keys.Length)).Select(group =>

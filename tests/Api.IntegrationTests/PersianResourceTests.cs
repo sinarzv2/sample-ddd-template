@@ -77,13 +77,14 @@ public sealed class PersianResourceTests
                     (nameof(Successes), nameof(Successes.SuccessCreate) or nameof(Successes.SuccessDelete) or
                         nameof(Successes.SuccessUpdate)) => 1,
                     (nameof(Diagnostics), nameof(Diagnostics.ServiceRequiresMatchingInterface) or
-                        nameof(Diagnostics.ConfigurationSettingInvalid)) => 2,
+                        nameof(Diagnostics.ConfigurationSettingInvalid) or nameof(Diagnostics.PermissionCacheInvalidationFailed)) => 2,
                     (nameof(Diagnostics), nameof(Diagnostics.DuplicateRequestHandler) or nameof(Diagnostics.ServiceRequiresClosedType) or
                         nameof(Diagnostics.ServiceRequiresSingleMarker) or nameof(Diagnostics.SqlServerConfigurationInvalid) or
                         nameof(Diagnostics.ConfigurationSectionInvalid) or nameof(Diagnostics.BootstrapSettingsRequired) or
                         nameof(Diagnostics.BootstrapRoleCreationFailed) or nameof(Diagnostics.StoredNameInvalid) or
                         nameof(Diagnostics.StoredDiscountCouponDateHasTime) or nameof(Diagnostics.ArgumentEmptyWithDetail) or
-                        nameof(Diagnostics.PermissionCacheScriptMissing)) => 1,
+                        nameof(Diagnostics.PermissionCacheScriptMissing) or nameof(Diagnostics.PermissionCacheTtlInvalid) or
+                        nameof(Diagnostics.PermissionCacheLifetimeOutOfRange)) => 1,
                     _ => 0
                 };
                 Assert.Equal(arity, CompositeFormat.Parse(value).MinimumArgumentCount);

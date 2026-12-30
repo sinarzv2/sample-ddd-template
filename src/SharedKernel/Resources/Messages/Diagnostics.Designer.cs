@@ -310,11 +310,29 @@ namespace Common.Resources.Messages {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید مثبت باشد.
+        ///   Looks up a localized string similar to مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید بین ۱ و {0} ثانیه باشد.
         /// </summary>
         public static string PermissionCacheTtlInvalid {
             get {
                 return ResourceManager.GetString("PermissionCacheTtlInvalid", resourceCulture);
+            }
+        }
+
+        public static string PermissionCacheLifetimeOutOfRange {
+            get {
+                return ResourceManager.GetString("PermissionCacheLifetimeOutOfRange", resourceCulture);
+            }
+        }
+
+        public static string PermissionCacheInvalidationFailed {
+            get {
+                return ResourceManager.GetString("PermissionCacheInvalidationFailed", resourceCulture);
+            }
+        }
+
+        public static string PermissionCacheExternalCommitRequired {
+            get {
+                return ResourceManager.GetString("PermissionCacheExternalCommitRequired", resourceCulture);
             }
         }
 

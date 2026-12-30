@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Transactions;
+using Common.Resources.Messages;
 using Infrastructure.Identity.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -96,20 +97,26 @@ public sealed class PermissionChangeInterceptor : SaveChangesInterceptor
             pending.AllUsers |= changes.AllUsers;
             pending.UserIds.UnionWith(changes.UserIds);
         }
-        else if (Transaction.Current is null)
-            await _cache.InvalidateAsync(changes.AllUsers, changes.UserIds).ConfigureAwait(false);
+        else if (Transaction.Current is null && context.Database.GetEnlistedTransaction() is null)
+            await InvalidateAsync(changes).ConfigureAwait(false);
         else
-            _logger.LogWarning("Ambient permission write transaction requires an out-of-band cache invalidation after commit.");
+            _logger.LogWarning("{Message}", Diagnostics.PermissionCacheExternalCommitRequired);
     }
 
     internal async Task CommittedAsync(DbTransaction transaction)
     {
-        if (!_transactions.TryGetValue(transaction, out var changes))
-            return;
-
-        _transactions.Remove(transaction);
-        await _cache.InvalidateAsync(changes.AllUsers, changes.UserIds).ConfigureAwait(false);
+        if (_transactions.TryGetValue(transaction, out var changes))
+        {
+            _transactions.Remove(transaction);
+            await InvalidateAsync(changes).ConfigureAwait(false);
+        }
     }
+
+    internal void RolledBack(DbTransaction transaction) => _transactions.Remove(transaction);
+
+    private Task<bool> InvalidateAsync(Changes changes) => changes.AllUsers
+        ? _cache.InvalidateAllAfterCommitAsync()
+        : _cache.InvalidateUsersAfterCommitAsync(changes.UserIds);
 
     private sealed class Changes
     {
@@ -129,4 +136,14 @@ public sealed class PermissionCommitInterceptor : DbTransactionInterceptor
 
     public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
         CancellationToken cancellationToken = default) => _changes.CommittedAsync(transaction);
+
+    public override void TransactionRolledBack(DbTransaction transaction, TransactionEndEventData eventData) =>
+        _changes.RolledBack(transaction);
+
+    public override Task TransactionRolledBackAsync(DbTransaction transaction, TransactionEndEventData eventData,
+        CancellationToken cancellationToken = default)
+    {
+        _changes.RolledBack(transaction);
+        return Task.CompletedTask;
+    }
 }

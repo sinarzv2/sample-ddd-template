@@ -157,6 +157,24 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.Equal(Diagnostics.PermissionCacheRetryDelaysInvalid, Assert.Single(error.Failures));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(61)]
+    public void Permission_cache_rejects_ttl_outside_the_supported_range(int ttl)
+    {
+        using var host = new TestingApiFactory("Testing", new Dictionary<string, string?>
+        {
+            ["SiteSettings:RedisSettings:IsEnabled"] = "true",
+            ["SiteSettings:RedisSettings:Connection"] = "127.0.0.1:1",
+            ["SiteSettings:PermissionCache:IsEnabled"] = "true",
+            ["SiteSettings:PermissionCache:AbsoluteTtlSeconds"] = ttl.ToString()
+        });
+
+        var error = Assert.Throws<OptionsValidationException>(() => _ = host.Services);
+        Assert.Equal(string.Format(Diagnostics.PermissionCacheTtlInvalid, 60), Assert.Single(error.Failures));
+    }
+
     [Fact]
     public void Infrastructure_registers_the_internal_permission_reader_as_scoped()
     {

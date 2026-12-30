@@ -89,7 +89,16 @@
     <value>در SiteSettings:PermissionCache مقدار MinRetryDelayMilliseconds باید مثبت و مقدار MaxRetryDelayMilliseconds باید بزرگ‌تر از یا مساوی آن باشد.</value>
   </data>
   <data name="PermissionCacheTtlInvalid" xml:space="preserve">
-    <value>مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید مثبت باشد.</value>
+    <value>مقدار SiteSettings:PermissionCache:AbsoluteTtlSeconds باید بین ۱ و {0} ثانیه باشد.</value>
+  </data>
+  <data name="PermissionCacheLifetimeOutOfRange" xml:space="preserve">
+    <value>مدت اعتبار کش مجوز باید بین ۱ میلی‌ثانیه و {0} ثانیه باشد.</value>
+  </data>
+  <data name="PermissionCacheInvalidationFailed" xml:space="preserve">
+    <value>ابطال کش مجوز پس از ثبت تغییر در پایگاه داده تأیید نشد. دامنه {0} و نوع خطا {1} است. دادهٔ کش ممکن است تا پایان اعتبار آن قابل استفاده باشد.</value>
+  </data>
+  <data name="PermissionCacheExternalCommitRequired" xml:space="preserve">
+    <value>نویسندهٔ مجوز باید پس از تأیید ثبت تراکنش خارجی، کش مجوز را باطل کند.</value>
   </data>
   <data name="ProvisioningArgumentsInvalid" xml:space="preserve">
     <value>یک فرمان آماده‌سازی را بدون آرگومان اضافی اجرا کنید. پیکربندی را از طریق متغیرهای محیطی یا User Secrets در محیط Development وارد کنید.</value>

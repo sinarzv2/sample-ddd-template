@@ -316,6 +316,72 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 
     [PermissionServicesFact]
+    public async Task Role_grant_during_refill_cannot_repopulate_an_old_denial()
+    {
+        await ChangeUser(_second, (users, user) => users.AddToRoleAsync(user, "Weather"));
+        var delay = _gate.HoldNext();
+        var request = Check(_client, HttpStatusCode.OK);
+        try
+        {
+            await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await ChangeRole((roles, role) => roles.AddClaimAsync(role, WeatherClaim));
+            await Check(_other, HttpStatusCode.OK);
+        }
+        finally
+        {
+            delay.Resume.TrySetResult();
+            await request;
+        }
+        var before = _sql.Snapshot.Permission;
+        await Check(_client, HttpStatusCode.OK);
+        Assert.Equal(before, _sql.Snapshot.Permission);
+    }
+
+    [PermissionServicesFact]
+    public async Task Bulk_writers_can_invalidate_a_known_user_or_the_namespace_after_commit()
+    {
+        var invalidation = _second.Services.GetRequiredService<RedisPermissionCache>();
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+
+        await using var scope = _second.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            Assert.Equal(1, await db.UserClaims.Where(claim => claim.UserId == _userId).ExecuteDeleteAsync());
+            await Check(_client, HttpStatusCode.OK);
+            await transaction.CommitAsync();
+        }
+        await Check(_other, HttpStatusCode.OK);
+        Assert.True(await invalidation.InvalidateUsersAfterCommitAsync([_userId]));
+        await Check(_client, HttpStatusCode.Forbidden);
+
+        await ChangeUser(_second, (users, user) => users.AddToRoleAsync(user, "Weather"));
+        await ChangeRole((roles, role) => roles.AddClaimAsync(role, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        Assert.Equal(1, await db.RoleClaims.Where(claim => claim.ClaimType == WeatherClaim.Type).ExecuteDeleteAsync());
+        await Check(_client, HttpStatusCode.OK);
+        Assert.True(await invalidation.InvalidateAllAfterCommitAsync());
+        Assert.True(await invalidation.InvalidateAllAfterCommitAsync());
+        await Check(_other, HttpStatusCode.Forbidden);
+    }
+
+    [PermissionServicesFact]
+    public async Task Tracked_role_and_user_deletions_invalidate_cascaded_permissions()
+    {
+        await ChangeUser(_second, (users, user) => users.AddToRoleAsync(user, "Weather"));
+        await ChangeRole((roles, role) => roles.AddClaimAsync(role, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        await ChangeRole((roles, role) => roles.DeleteAsync(role));
+        await Check(_client, HttpStatusCode.Forbidden);
+
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        await ChangeUser(_second, (users, user) => users.DeleteAsync(user));
+        await Check(_client, HttpStatusCode.Forbidden);
+    }
+
+    [PermissionServicesFact]
     public async Task Cold_and_warm_lookup_contention_across_two_hosts()
     {
         await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
@@ -328,7 +394,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         {
             foreach (var count in round == 2 ? new[] { 100, 25 } : new[] { 25, 100 })
             {
-                await cache.InvalidateAsync(false, [_userId]);
+                Assert.True(await cache.InvalidateUsersAfterCommitAsync([_userId]));
                 await MeasureBurst(round, count, cold: true);
             }
 
@@ -489,10 +555,31 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await Check(client, HttpStatusCode.OK);
         sinceWarm.Restart();
         var admin = _redis.GetDatabase();
+        var failures = new ConcurrentQueue<string>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, observer) =>
+            {
+                if (instrument.Meter.Name == RedisPermissionCache.MeterName &&
+                    instrument.Name == "permission_cache.invalidation.failures")
+                    observer.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        {
+            Assert.Equal(1, count);
+            var tag = Assert.Single(tags.ToArray());
+            Assert.Equal("scope", tag.Key);
+            failures.Enqueue(Assert.IsType<string>(tag.Value));
+        });
+        listener.Start();
         await admin.ExecuteAsync("ACL", "SETUSER", "default", "-del", "-unlink");
         try
         {
             await ChangeUser(shortTtl, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+            var invalidation = shortTtl.Services.GetRequiredService<RedisPermissionCache>();
+            Assert.False(await invalidation.InvalidateAllAfterCommitAsync());
+            Assert.Equal(new[] { "users", "all" }, failures.ToArray());
             await Check(client, HttpStatusCode.OK);
         }
         finally
@@ -544,8 +631,76 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(0, permissionReads);
     }
 
+    [PermissionServicesFact(needsDocker: true, needsSqlDocker: true)]
+    public async Task Simultaneous_sql_and_redis_outage_denies_and_both_hosts_recover()
+    {
+        const string sqlContainer = "PERMISSION_TEST_SQL_CONTAINER";
+        var outageHost = CreateHost(sqlCommandTimeout: 2);
+        using var client = CreateClient(outageHost);
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(client, HttpStatusCode.OK);
+        await Check(_other, HttpStatusCode.OK);
+
+        await Docker("pause");
+        try
+        {
+            await Docker("pause", sqlContainer);
+            try
+            {
+                await Check(client, HttpStatusCode.Forbidden);
+                using var denied = await client.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+            finally
+            {
+                await Docker("unpause", sqlContainer);
+            }
+        }
+        finally
+        {
+            await Docker("unpause");
+        }
+
+        await using var scope = _second.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database;
+        var recovery = Stopwatch.StartNew();
+        var sqlReady = false;
+        do
+        {
+            sqlReady = await database.CanConnectAsync(TestContext.Current.CancellationToken);
+            if (sqlReady)
+                break;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken);
+        } while (recovery.Elapsed < TimeSpan.FromSeconds(20));
+        Assert.True(sqlReady, "SQL Server did not recover after the outage.");
+        await CheckBothHostsUseWarmCache(client, HttpStatusCode.OK);
+
+        await ChangeUser(_second, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+        await Check(client, HttpStatusCode.Forbidden);
+        await Check(_other, HttpStatusCode.Forbidden);
+        await CheckBothHostsUseWarmCache(client, HttpStatusCode.Forbidden);
+    }
+
+    private async Task CheckBothHostsUseWarmCache(HttpClient client, HttpStatusCode expected)
+    {
+        var recovery = Stopwatch.StartNew();
+        do
+        {
+            var before = _sql.Snapshot.Permission;
+            await Check(client, expected);
+            await Check(_other, expected);
+            if (_sql.Snapshot.Permission == before)
+                return;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        } while (recovery.Elapsed < TimeSpan.FromSeconds(10));
+
+        Assert.Fail("Both hosts did not recover Redis cache hits.");
+    }
+
     private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30,
-        bool useTokenClaim = false, int? retryDelayMs = null)
+        bool useTokenClaim = false, int? retryDelayMs = null, int? sqlCommandTimeout = null)
     {
         var sql = new SqlConnectionStringBuilder(SqlEndpoint)
         {
@@ -580,6 +735,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             services.Replace(ServiceDescriptor.Scoped(provider =>
                 new DbContextOptionsBuilder<ApplicationDbContext>(
                     (DbContextOptions<ApplicationDbContext>)options.ImplementationFactory!(provider))
+                    .UseSqlServer(sqlOptions => sqlOptions.CommandTimeout(sqlCommandTimeout))
                     .AddInterceptors(_sql, _permissionReadFailure).Options));
             services.AddSingleton(_gate);
             services.Decorate<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>, GatedClaimsHandler>();
@@ -656,12 +812,12 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(1, _sql.Snapshot.Permission - before.Permission);
     }
 
-    private static async Task Docker(string operation)
+    private static async Task Docker(string operation, string containerVariable = "PERMISSION_TEST_REDIS_CONTAINER")
     {
         using var process = Process.Start(new ProcessStartInfo("docker")
         {
             UseShellExecute = false,
-            ArgumentList = { operation, Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER")! }
+            ArgumentList = { operation, Environment.GetEnvironmentVariable(containerVariable)! }
         })!;
         await process.WaitForExitAsync();
         Assert.Equal(0, process.ExitCode);
@@ -727,19 +883,20 @@ public sealed class PermissionCacheTests : IAsyncLifetime
 }
 
 // The lifecycle cases use the same Redis container that the permission cases pause.
-[CollectionDefinition(nameof(DisposableRedisCollection))]
+[CollectionDefinition(nameof(DisposableRedisCollection), DisableParallelization = true)]
 public sealed class DisposableRedisCollection;
 
 public sealed class PermissionServicesFactAttribute : FactAttribute
 {
-    public PermissionServicesFactAttribute(bool needsDocker = false,
+    public PermissionServicesFactAttribute(bool needsDocker = false, bool needsSqlDocker = false,
         [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
         : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS")) ||
-            (needsDocker && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER"))))
-            Skip = "Requires disposable SQL Server and Redis. The outage test also requires the Redis Docker container name.";
+            (needsDocker && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER"))) ||
+            (needsSqlDocker && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL_CONTAINER"))))
+            Skip = "Requires disposable SQL Server and Redis. Outage cases also require the affected disposable Docker container names.";
     }
 }
 
