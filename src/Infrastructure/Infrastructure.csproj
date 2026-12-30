@@ -31,5 +31,10 @@
 		<InternalsVisibleTo Include="Api.IntegrationTests" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<EmbeddedResource Include="Permissions/Scripts/Lookup.lua" LogicalName="Infrastructure.Permissions.Scripts.Lookup.lua" />
+		<EmbeddedResource Include="Permissions/Scripts/Publish.lua" LogicalName="Infrastructure.Permissions.Scripts.Publish.lua" />
+	</ItemGroup>
+
 
 </Project>

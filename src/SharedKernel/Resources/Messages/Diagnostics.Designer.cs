@@ -560,5 +560,14 @@ namespace Common.Resources.Messages {
                 return ResourceManager.GetString("TokenAccountRequired", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to اسکریپت تعبیه‌شدهٔ کش مجوزها «{0}» در اسمبلی زیرساخت یافت نشد.
+        /// </summary>
+        public static string PermissionCacheScriptMissing {
+            get {
+                return ResourceManager.GetString("PermissionCacheScriptMissing", resourceCulture);
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 using Common.Resources.Messages;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Resources;
 using System.Text.Json;
 using Application.Abstractions;
 using Infrastructure.Configuration;
@@ -18,46 +19,16 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
     private static readonly Counter<long> TimeoutFallbacks = CacheMeter.CreateCounter<long>("permission_cache.timeout_fallbacks");
     private static readonly Counter<long> SqlRefills = CacheMeter.CreateCounter<long>("permission_cache.sql_refills");
 
-    // Missing generation keys get a fresh value so eviction or a manual DEL cannot reuse an old version.
-    // All keys share a Redis hash slot so lookup, lease acquisition and publication are atomic.
-    private const string LookupScript = """
-        local shared = redis.call('GET', KEYS[1])
-        if not shared then
-            shared = ARGV[1]
-            redis.call('SET', KEYS[1], shared)
-        end
-        local user = redis.call('GET', KEYS[2])
-        if not user then
-            user = ARGV[1]
-            redis.call('SET', KEYS[2], user, 'PX', ARGV[3])
-        end
-        local version = shared .. user
-        local entry = redis.call('GET', KEYS[3])
-        if entry and string.sub(entry, 1, 64) == version then
-            local remaining = redis.call('PTTL', KEYS[3])
-            if remaining > 0 then return { 'hit', string.sub(entry, 65), remaining } end
-        end
-        local lease = redis.call('GET', KEYS[4])
-        if lease and string.sub(lease, 1, 64) == version then return { 'wait' } end
-        local owner = version .. ARGV[1]
-        redis.call('SET', KEYS[4], owner, 'PX', ARGV[2])
-        return { 'load', owner }
-        """;
+    private static readonly string LookupScript = ReadScript("Infrastructure.Permissions.Scripts.Lookup.lua");
+    private static readonly string PublishScript = ReadScript("Infrastructure.Permissions.Scripts.Publish.lua");
 
-    private const string PublishScript = """
-        if redis.call('GET', KEYS[4]) ~= ARGV[1] then return 0 end
-        local leaseRemaining = redis.call('PTTL', KEYS[4])
-        redis.call('DEL', KEYS[4])
-        if ARGV[2] == '' then return 0 end
-        local shared = redis.call('GET', KEYS[1])
-        local user = redis.call('GET', KEYS[2])
-        if not shared or not user or shared .. user ~= string.sub(ARGV[1], 1, 64) then return 0 end
-        -- Charge the time spent loading against the absolute lifetime.
-        local remaining = tonumber(ARGV[3]) - tonumber(ARGV[4]) + leaseRemaining
-        if remaining <= 0 then return 0 end
-        redis.call('SET', KEYS[3], shared .. user .. ARGV[2], 'PX', remaining)
-        return remaining
-        """;
+    private static string ReadScript(string resourceName)
+    {
+        using var stream = typeof(RedisPermissionCache).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new MissingManifestResourceException(string.Format(Diagnostics.PermissionCacheScriptMissing, resourceName));
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
 
     private readonly Lazy<Task<ConnectionMultiplexer>> _connection;
     private readonly ILogger<RedisPermissionCache> _logger;

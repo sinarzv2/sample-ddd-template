@@ -172,4 +172,7 @@
   <data name="TokenAccountRequired" xml:space="preserve">
     <value>برای صدور توکن، حساب کاربری باید موجود باشد.</value>
   </data>
+  <data name="PermissionCacheScriptMissing" xml:space="preserve">
+    <value>اسکریپت تعبیه‌شدهٔ کش مجوزها «{0}» در اسمبلی زیرساخت یافت نشد.</value>
+  </data>
 </root>
