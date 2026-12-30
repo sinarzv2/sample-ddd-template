@@ -589,6 +589,8 @@ public sealed class OutboxDispatcherTests
         public Task<bool> RenewAsync(Guid id, Guid owner, CancellationToken cancellationToken) =>
             inner.RenewAsync(id, owner, cancellationToken);
         public Task<int> PruneAsync(CancellationToken cancellationToken) => inner.PruneAsync(cancellationToken);
+        public Task<OutboxBacklog> ReadBacklogAsync(CancellationToken cancellationToken) =>
+            inner.ReadBacklogAsync(cancellationToken);
 
         public Task<bool> CompleteAsync(OutboxMessage message, Guid owner, OutboxFailureCode? failure,
             CancellationToken cancellationToken)

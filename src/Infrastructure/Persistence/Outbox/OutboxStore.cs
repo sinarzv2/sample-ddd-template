@@ -1,4 +1,5 @@
 using System.Data;
+using Infrastructure.Permissions;
 using Infrastructure.Registration;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,11 +11,14 @@ internal interface IOutboxStore
     Task<bool> RenewAsync(Guid id, Guid owner, CancellationToken cancellationToken);
     Task<bool> CompleteAsync(OutboxMessage message, Guid owner, OutboxFailureCode? failure, CancellationToken cancellationToken);
     Task<int> PruneAsync(CancellationToken cancellationToken);
+    Task<OutboxBacklog> ReadBacklogAsync(CancellationToken cancellationToken);
 }
 
 internal sealed record OutboxClaim(Guid Owner, OutboxMessage[] Messages);
+internal sealed record OutboxBacklog(long Count, DateTimeOffset? OldestCreatedAtUtc);
 
-internal sealed class OutboxStore(ApplicationDbContext db, TimeProvider clock, OutboxPolicy policy)
+internal sealed class OutboxStore(ApplicationDbContext db, TimeProvider clock, OutboxPolicy policy,
+    RedisPermissionCache? permissionCache = null)
     : IOutboxStore, IScopedService
 {
     private DbSet<OutboxMessage> Messages => db.Set<OutboxMessage>();
@@ -83,8 +87,17 @@ internal sealed class OutboxStore(ApplicationDbContext db, TimeProvider clock, O
             .Take(policy.RetentionBatchSize).ExecuteDeleteAsync(cancellationToken);
     }
 
-    private IQueryable<OutboxMessage> Due(DateTimeOffset now) => Messages.Where(message =>
-        message.ProcessedAtUtc == null && message.DeadLetteredAtUtc == null && message.NextAttemptAtUtc <= now &&
+    public async Task<OutboxBacklog> ReadBacklogAsync(CancellationToken cancellationToken) =>
+        await Pending().GroupBy(_ => 1)
+            .Select(group => new OutboxBacklog(group.LongCount(), group.Min(message => (DateTimeOffset?)message.CreatedAtUtc)))
+            .SingleOrDefaultAsync(cancellationToken) ?? new(0, null);
+
+    private IQueryable<OutboxMessage> Pending() =>
+        Messages.Where(message => message.ProcessedAtUtc == null && message.DeadLetteredAtUtc == null);
+
+    private IQueryable<OutboxMessage> Due(DateTimeOffset now) => Pending().Where(message =>
+        (permissionCache != null || message.Type != PermissionInvalidationV1.MessageType) &&
+        message.NextAttemptAtUtc <= now &&
         (message.LeaseExpiresAtUtc == null || message.LeaseExpiresAtUtc <= now));
 
     private IQueryable<OutboxMessage> Owned(Guid id, Guid owner, DateTimeOffset now) => Messages.Where(message =>

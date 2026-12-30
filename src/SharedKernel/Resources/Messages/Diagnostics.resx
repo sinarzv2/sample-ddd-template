@@ -184,6 +184,9 @@
   <data name="PermissionCacheScriptMissing" xml:space="preserve">
     <value>اسکریپت تعبیه‌شدهٔ کش مجوزها «{0}» در اسمبلی زیرساخت یافت نشد.</value>
   </data>
+  <data name="PermissionOutboxRequiresTransaction" xml:space="preserve">
+    <value>ذخیرهٔ تغییر مجوز و پیام ابطال به تراکنش پایگاه داده نیاز دارد.</value>
+  </data>
   <data name="OutboxDispatcherFailed" xml:space="preserve">
     <value>چرخهٔ پردازش صف خروجی کامل نشد. پردازش دوباره تلاش می‌شود.</value>
   </data>

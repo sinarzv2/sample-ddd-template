@@ -20,6 +20,7 @@ using Domain.Aggregates.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Permissions;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Outbox;
 using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -32,6 +33,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 using Xunit;
 using LegacyPermissionLookup = Infrastructure.Permissions.RequestPermissionLookup;
@@ -590,6 +592,212 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 
     [PermissionServicesFact(needsDocker: true)]
+    public async Task Permission_outbox_redelivers_after_redis_outage_before_ttl_on_two_hosts()
+    {
+        const int ttl = 60;
+        var logs = new PermissionOutboxLogs();
+        var writer = CreateHost(ttlSeconds: ttl, outboxLogs: logs);
+        using var writerClient = CreateClient(writer);
+        var measurements = new ConcurrentQueue<(string Name, double Value)>();
+        using var meter = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == OutboxDispatcher.MeterName)
+                    listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        meter.SetMeasurementEventCallback<long>((instrument, value, _, _) => measurements.Enqueue((instrument.Name, value)));
+        meter.SetMeasurementEventCallback<double>((instrument, value, _, _) => measurements.Enqueue((instrument.Name, value)));
+        meter.Start();
+
+        await using var scope = writer.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var initialClaims = new[] { WeatherClaim, RevokeClaim }.Select(claim => new UserClaimRecord
+        {
+            UserId = _userId, ClaimType = claim.Type, ClaimValue = claim.Value
+        }).ToArray();
+        db.UserClaims.AddRange(initialClaims);
+        Assert.Equal(2, await db.SaveChangesAsync());
+        var messages = db.Set<OutboxMessage>();
+        var seed = await messages.AsNoTracking().SingleAsync();
+        // Keep the worker outcome specific to the revocation.
+        Assert.Equal(1, await messages.Where(row => row.Id == seed.Id).ExecuteDeleteAsync());
+
+        var warmed = Stopwatch.StartNew();
+        await Check(writerClient, HttpStatusCode.OK);
+        var admin = _redis.GetDatabase();
+        var environment = writer.Services.GetRequiredService<IHostEnvironment>();
+        var keys = new PermissionCacheKeys($"{_instance}-{ttl}", environment.ApplicationName, environment.EnvironmentName);
+        var generation = keys.UserGeneration(_userId);
+        var originalGeneration = await admin.StringGetAsync(generation);
+        Assert.True(originalGeneration.HasValue);
+
+        async Task RemoveClaims()
+        {
+            db.UserClaims.RemoveRange(await db.UserClaims.Where(claim => claim.UserId == _userId).ToArrayAsync());
+            Assert.Equal(2, await db.SaveChangesAsync());
+        }
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await RemoveClaims();
+            Assert.Equal(1, await messages.CountAsync());
+            await transaction.RollbackAsync();
+        }
+        Assert.Equal(0, await messages.CountAsync());
+        Assert.Equal(originalGeneration, await admin.StringGetAsync(generation));
+        Assert.Equal(2, await db.UserClaims.CountAsync(claim => claim.UserId == _userId));
+
+        // Even a DEL sent just before a Redis timeout cannot invalidate when Redis resumes.
+        await admin.ExecuteAsync("ACL", "SETUSER", "default", "-del", "-unlink");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        async Task<OutboxMessage> WaitForMessage(Func<OutboxMessage, bool> ready)
+        {
+            while (true)
+            {
+                var row = await messages.AsNoTracking().SingleAsync(deadline.Token);
+                if (ready(row))
+                    return row;
+                await Task.Delay(50, deadline.Token);
+            }
+        }
+
+        try
+        {
+            await Docker("pause");
+            try
+            {
+                await RemoveClaims();
+                Assert.False(await db.UserClaims.AnyAsync(claim => claim.UserId == _userId));
+                Assert.False((await messages.AsNoTracking().SingleAsync()).ProcessedAtUtc.HasValue);
+                Assert.Contains(logs.Entries, entry => entry.Category == nameof(RedisPermissionCache));
+                using var denied = await writerClient.PostAsync($"/api/v1/Account/Revoke/{_userId}", null);
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            }
+            finally
+            {
+                await Docker("unpause");
+            }
+
+            await using var worker = CreateHost(ttlSeconds: ttl, outboxEnabled: true, outboxLogs: logs);
+            using var workerClient = CreateClient(worker);
+            var failed = await WaitForMessage(row => row.AttemptCount > 0);
+            Assert.Equal(OutboxFailureCode.DeliveryFailed, failed.LastFailureCode);
+            Assert.Null(failed.ProcessedAtUtc);
+            Assert.Equal(_userId, JsonSerializer.Deserialize<PermissionInvalidationV1>(failed.Payload)!.UserId);
+            Assert.Equal(originalGeneration, await admin.StringGetAsync(generation));
+            await CheckBothHostsUseWarmCache(writerClient, workerClient, HttpStatusCode.OK);
+            await admin.ExecuteAsync("ACL", "SETUSER", "default", "+del", "+unlink");
+
+            var delivered = await WaitForMessage(row => row.ProcessedAtUtc is not null);
+            Assert.Equal(failed.Id, delivered.Id);
+            Assert.True(delivered.AttemptCount >= 2);
+            await Check(writerClient, HttpStatusCode.Forbidden);
+            await Check(workerClient, HttpStatusCode.Forbidden);
+            Assert.True(warmed.Elapsed < TimeSpan.FromSeconds(ttl));
+            _output.WriteLine(FormattableString.Invariant($"17G: both hosts refreshed after {warmed.Elapsed.TotalSeconds:F2}s (TTL {ttl}s)."));
+
+            // Simulate a stale repeat after a newer grant. The handler can only cause a SQL refill.
+            db.UserClaims.Add(new UserClaimRecord
+            {
+                UserId = _userId, ClaimType = WeatherClaim.Type, ClaimValue = WeatherClaim.Value
+            });
+            Assert.Equal(1, await db.SaveChangesAsync());
+            await Check(writerClient, HttpStatusCode.OK);
+            await using var deliveryScope = worker.Services.CreateAsyncScope();
+            var handler = deliveryScope.ServiceProvider.GetRequiredKeyedService<IOutboxHandler>(
+                (delivered.Type, delivered.SchemaVersion));
+            Assert.Null(await handler.HandleAsync(delivered, deadline.Token));
+            await Check(workerClient, HttpStatusCode.OK);
+            Assert.Equal(1, await db.UserClaims.CountAsync(claim => claim.UserId == _userId));
+            Assert.Equal(2, await messages.CountAsync());
+            Assert.False(await db.Set<OutboxConsumerReceipt>().AnyAsync());
+            Assert.False(await db.Set<PasswordChangedDemoEffect>().AnyAsync());
+
+            foreach (var name in new[] { "outbox.backlog", "outbox.oldest_pending.age", "outbox.delivery.duration",
+                         "outbox.delivery.age", "outbox.delivery.failures", "outbox.delivery.retries" })
+                Assert.Contains(measurements, measure => measure.Name == name && measure.Value > 0);
+
+            Assert.Contains(logs.Entries, entry => entry.Category == nameof(OutboxDispatcher));
+            foreach (var entry in logs.Entries)
+            {
+                Assert.Null(entry.Exception);
+                Assert.False(new[] { _userId.ToString(), _userId.ToString("N"), _token, _secret, _encryption,
+                    WeatherClaim.Value, RevokeClaim.Value, RedisEndpoint, generation.ToString(), failed.Payload,
+                    SqlEndpoint, UserName }.Any(value => entry.Message.Contains(value, StringComparison.OrdinalIgnoreCase)),
+                    "The invalidation log included sensitive data.");
+            }
+        }
+        finally
+        {
+            await admin.ExecuteAsync("ACL", "SETUSER", "default", "+del", "+unlink");
+        }
+    }
+
+    [PermissionServicesFact]
+    public async Task Global_invalidation_is_transactional_and_savepoint_rollback_keeps_generation()
+    {
+        await Check(_client, HttpStatusCode.Forbidden);
+        var admin = _redis.GetDatabase();
+        var environment = _second.Services.GetRequiredService<IHostEnvironment>();
+        var generation = new PermissionCacheKeys($"{_instance}-30", environment.ApplicationName, environment.EnvironmentName)
+            .SharedGeneration;
+        var before = await admin.StringGetAsync(generation);
+        Assert.True(before.HasValue);
+        await using var scope = _second.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var roleId = await db.Roles.Select(role => role.Id).SingleAsync();
+        var messages = db.Set<OutboxMessage>();
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await transaction.CreateSavepointAsync("BeforePermission");
+            db.RoleClaims.Add(new RoleClaimRecord { RoleId = roleId, ClaimType = WeatherClaim.Type, ClaimValue = WeatherClaim.Value });
+            Assert.Equal(1, await db.SaveChangesAsync());
+            Assert.Null(JsonSerializer.Deserialize<PermissionInvalidationV1>((await messages.SingleAsync()).Payload)!.UserId);
+            Assert.Equal(before, await admin.StringGetAsync(generation));
+            await transaction.RollbackToSavepointAsync("BeforePermission");
+            await transaction.CommitAsync();
+        }
+        Assert.False(await messages.AnyAsync());
+        Assert.False(await db.RoleClaims.AnyAsync());
+        Assert.Equal(before, await admin.StringGetAsync(generation));
+
+        db.RoleClaims.Add(new RoleClaimRecord { RoleId = roleId, ClaimType = WeatherClaim.Type, ClaimValue = WeatherClaim.Value });
+        Assert.Equal(1, db.SaveChanges());
+        var committed = await messages.SingleAsync();
+        Assert.Null(JsonSerializer.Deserialize<PermissionInvalidationV1>(committed.Payload)!.UserId);
+        Assert.False(await admin.KeyExistsAsync(generation));
+
+        await Check(_client, HttpStatusCode.Forbidden);
+        Assert.True(await admin.KeyExistsAsync(generation));
+        var handler = scope.ServiceProvider.GetRequiredKeyedService<IOutboxHandler>((committed.Type, committed.SchemaVersion));
+        Assert.Null(await handler.HandleAsync(committed, TestContext.Current.CancellationToken));
+        Assert.False(await admin.KeyExistsAsync(generation));
+    }
+
+    [PermissionServicesFact]
+    public async Task Failed_permission_save_without_savepoint_cannot_commit_a_partial_batch()
+    {
+        await using var scope = _second.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        db.Database.AutoSavepointsEnabled = false;
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            db.RoleClaims.Add(new RoleClaimRecord
+            {
+                RoleId = Guid.NewGuid(), ClaimType = WeatherClaim.Type, ClaimValue = WeatherClaim.Value
+            });
+            var saveFailure = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            var commitFailure = await Assert.ThrowsAsync<DbUpdateException>(() => transaction.CommitAsync());
+            Assert.Same(saveFailure, commitFailure);
+            await transaction.RollbackAsync();
+        }
+        Assert.False(await db.Set<OutboxMessage>().AnyAsync());
+        Assert.False(await db.RoleClaims.AnyAsync());
+    }
+
+    [PermissionServicesFact(needsDocker: true)]
     public async Task Redis_outage_falls_back_to_sql_denies_on_sql_failure_and_recovers()
     {
         await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
@@ -682,14 +890,17 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await CheckBothHostsUseWarmCache(client, HttpStatusCode.Forbidden);
     }
 
-    private async Task CheckBothHostsUseWarmCache(HttpClient client, HttpStatusCode expected)
+    private Task CheckBothHostsUseWarmCache(HttpClient client, HttpStatusCode expected) =>
+        CheckBothHostsUseWarmCache(client, _other, expected);
+
+    private async Task CheckBothHostsUseWarmCache(HttpClient client, HttpClient other, HttpStatusCode expected)
     {
         var recovery = Stopwatch.StartNew();
         do
         {
             var before = _sql.Snapshot.Permission;
             await Check(client, expected);
-            await Check(_other, expected);
+            await Check(other, expected);
             if (_sql.Snapshot.Permission == before)
                 return;
 
@@ -700,7 +911,8 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 
     private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30,
-        bool useTokenClaim = false, int? retryDelayMs = null, int? sqlCommandTimeout = null)
+        bool useTokenClaim = false, int? retryDelayMs = null, int? sqlCommandTimeout = null,
+        bool outboxEnabled = false, PermissionOutboxLogs? outboxLogs = null)
     {
         var sql = new SqlConnectionStringBuilder(SqlEndpoint)
         {
@@ -721,6 +933,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             ["SiteSettings:RedisSettings:Connection"] = redis.ToString(includePassword: true),
             ["SiteSettings:RedisSettings:InstanceName"] = $"{_instance}-{ttlSeconds}",
             ["SiteSettings:PermissionCache:IsEnabled"] = cacheEnabled.ToString(),
+            ["SiteSettings:OutboxDispatcher:IsEnabled"] = outboxEnabled.ToString(),
             ["SiteSettings:PermissionCache:AbsoluteTtlSeconds"] = ttlSeconds.ToString()
         };
         if (retryDelayMs is int delay)
@@ -738,6 +951,11 @@ public sealed class PermissionCacheTests : IAsyncLifetime
                     .UseSqlServer(sqlOptions => sqlOptions.CommandTimeout(sqlCommandTimeout))
                     .AddInterceptors(_sql, _permissionReadFailure).Options));
             services.AddSingleton(_gate);
+            if (outboxLogs is not null)
+            {
+                services.AddSingleton<ILogger<RedisPermissionCache>>(outboxLogs.For<RedisPermissionCache>());
+                services.AddSingleton<ILogger<OutboxDispatcher>>(outboxLogs.For<OutboxDispatcher>());
+            }
             services.Decorate<IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>>, GatedClaimsHandler>();
             services.AddControllers().AddApplicationPart(typeof(PermissionTestController).Assembly);
         }));
@@ -821,6 +1039,22 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         })!;
         await process.WaitForExitAsync();
         Assert.Equal(0, process.ExitCode);
+    }
+
+    private sealed class PermissionOutboxLogs
+    {
+        public ConcurrentQueue<(string Category, string Message, Exception? Exception)> Entries { get; } = new();
+
+        public ILogger<T> For<T>() => new CapturingLogger<T>(Entries);
+
+        private sealed class CapturingLogger<T>(ConcurrentQueue<(string, string, Exception?)> entries) : ILogger<T>
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) => entries.Enqueue((typeof(T).Name, formatter(state, exception), exception));
+        }
     }
 
     private sealed class SqlCounts : DbCommandInterceptor

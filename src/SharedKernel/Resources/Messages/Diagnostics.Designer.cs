@@ -594,6 +594,12 @@ namespace Common.Resources.Messages {
         public static string OutboxDispatcherFailed => ResourceManager.GetString("OutboxDispatcherFailed", resourceCulture);
 
         /// <summary>
+        ///   Looks up a localized string similar to ذخیرهٔ تغییر مجوز و پیام ابطال به تراکنش پایگاه داده نیاز دارد.
+        /// </summary>
+        public static string PermissionOutboxRequiresTransaction =>
+            ResourceManager.GetString("PermissionOutboxRequiresTransaction", resourceCulture);
+
+        /// <summary>
         ///   Looks up a localized string similar to تحویل پیام صف خروجی ناموفق بود.
         /// </summary>
         public static string OutboxDeliveryFailed => ResourceManager.GetString("OutboxDeliveryFailed", resourceCulture);

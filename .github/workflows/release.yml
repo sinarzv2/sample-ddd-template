@@ -20,4 +20,6 @@ jobs:
           global-json-file: global.json
       - run: dotnet build sample-ddd-template.sln -c Release
       - run: dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
-      - run: dotnet test sample-ddd-template.sln -c Release --no-build
+      - name: Run Release tests with disposable SQL Server and Redis
+        shell: pwsh
+        run: ./tests/Run-PermissionCacheCluster.ps1 -NoBuild -SkipCluster

@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Common.Resources.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,13 +9,34 @@ namespace Infrastructure.Persistence.Outbox;
 internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider clock, OutboxPolicy policy,
     ILogger<OutboxDispatcher> logger) : BackgroundService
 {
+    internal const string MeterName = "Infrastructure.Outbox";
+    private static readonly Meter Meter = new(MeterName);
+    private static readonly Gauge<long> Backlog = Meter.CreateGauge<long>("outbox.backlog");
+    private static readonly Gauge<double> OldestPendingAge = Meter.CreateGauge<double>("outbox.oldest_pending.age", "s");
+    private static readonly Histogram<double> DeliveryDuration = Meter.CreateHistogram<double>("outbox.delivery.duration", "ms");
+    private static readonly Histogram<double> DeliveryAge = Meter.CreateHistogram<double>("outbox.delivery.age", "s");
+    private static readonly Counter<long> Failures = Meter.CreateCounter<long>("outbox.delivery.failures");
+    private static readonly Counter<long> Retries = Meter.CreateCounter<long>("outbox.delivery.retries");
+    private static readonly Counter<long> DispatcherFailures = Meter.CreateCounter<long>("outbox.dispatcher.failures");
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var nextPrune = clock.GetUtcNow();
+        var nextSample = nextPrune;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                if (clock.GetUtcNow() >= nextSample)
+                {
+                    nextSample = clock.GetUtcNow() + policy.BacklogSampleInterval;
+                    await using var scope = scopes.CreateAsyncScope();
+                    var backlog = await scope.ServiceProvider.GetRequiredService<IOutboxStore>().ReadBacklogAsync(stoppingToken);
+                    Backlog.Record(backlog.Count);
+                    OldestPendingAge.Record(backlog.OldestCreatedAtUtc is { } oldest
+                        ? Math.Max(0, (clock.GetUtcNow() - oldest).TotalSeconds) : 0);
+                }
+
                 if (clock.GetUtcNow() >= nextPrune)
                 {
                     await using var scope = scopes.CreateAsyncScope();
@@ -43,6 +65,7 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
             catch (Exception)
             {
                 // Provider exceptions may contain configuration or payload data.
+                DispatcherFailures.Add(1);
                 logger.LogWarning("{Diagnostic}", Diagnostics.OutboxDispatcherFailed);
             }
 
@@ -58,6 +81,10 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
             return;
 
         stoppingToken.ThrowIfCancellationRequested();
+        if (message.AttemptCount > 0)
+            Retries.Add(1);
+
+        var started = clock.GetTimestamp();
         OutboxFailureCode? failure;
         await using (var deliveryScope = scopes.CreateAsyncScope())
         {
@@ -67,10 +94,19 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
                 : await DeliverAsync(handler, message, stoppingToken);
         }
 
+        DeliveryDuration.Record(clock.GetElapsedTime(started).TotalMilliseconds);
+        if (failure is { } outcome)
+            Failures.Add(1, new KeyValuePair<string, object?>("failure_code", outcome.ToString()));
+
         // Leave an ambiguous or interrupted delivery leased until expiry.
         stoppingToken.ThrowIfCancellationRequested();
-        if (await store.CompleteAsync(message, owner, failure, stoppingToken) && failure is { } code)
-            logger.LogWarning("{Diagnostic} {MessageId} {FailureCode}", Diagnostics.OutboxDeliveryFailed, message.Id, code);
+        if (await store.CompleteAsync(message, owner, failure, stoppingToken))
+        {
+            if (failure is { } code)
+                logger.LogWarning("{Diagnostic} {MessageId} {FailureCode}", Diagnostics.OutboxDeliveryFailed, message.Id, code);
+            else
+                DeliveryAge.Record(Math.Max(0, (clock.GetUtcNow() - message.CreatedAtUtc).TotalSeconds));
+        }
     }
 
     private async Task<OutboxFailureCode?> DeliverAsync(IOutboxHandler handler, OutboxMessage message,

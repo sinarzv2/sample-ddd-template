@@ -141,6 +141,8 @@ public static class DependencyInjection
         services.AddSingleton<IEffectivePermissionCache>(provider => provider.GetRequiredService<RedisPermissionCache>());
         services.AddSingleton<PermissionChangeInterceptor>();
         services.AddSingleton<PermissionCommitInterceptor>();
+        services.AddKeyedScoped<IOutboxHandler, PermissionInvalidationOutboxHandler>(
+            (PermissionInvalidationV1.MessageType, PermissionInvalidationV1.SchemaVersion));
     }
 
     private static void AddScopedConcreteServices<TMarker>(IServiceCollection services) =>

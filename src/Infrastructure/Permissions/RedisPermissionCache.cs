@@ -2,6 +2,8 @@ using Common.Resources.Messages;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Resources;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Application.Abstractions;
 using Infrastructure.Configuration;
@@ -39,6 +41,8 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
     private readonly int _minRetryDelayMs;
     private readonly int _maxRetryDelayMs;
 
+    internal string Destination { get; }
+
     public RedisPermissionCache(ConfigurationOptions redis, string instance, string application,
         string environment, TimeSpan ttl, ILogger<RedisPermissionCache> logger)
         : this(redis, instance, application, environment, ttl, logger,
@@ -58,6 +62,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
 
         _connection = new(() => ConnectionMultiplexer.ConnectAsync(redis));
         _keys = new(instance, application, environment);
+        Destination = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_keys.SharedGeneration.ToString())));
         _ttlMs = (long)ttl.TotalMilliseconds;
         _leaseMs = Math.Min(5000, _ttlMs);
         _minRetryDelayMs = minRetryDelayMs;

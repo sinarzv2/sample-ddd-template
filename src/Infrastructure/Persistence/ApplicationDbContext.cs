@@ -9,6 +9,7 @@ using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Permissions;
 using Infrastructure.Persistence.Configuration.IdentityConfiguration;
 using Infrastructure.Persistence.Outbox;
 using Application.Abstractions;
@@ -17,6 +18,7 @@ using Application.Accounts.ChangePassword;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -30,6 +32,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
 
     private readonly IDomainEventPublisher _publisher;
     private readonly ILogger<ApplicationDbContext> _logger;
+    private readonly PermissionChangeInterceptor? _permissionChanges;
     private (IDbContextTransaction Transaction, List<IDomainEvent> Events)? _transactionEvents;
     private ExceptionDispatchInfo? _outboxSaveFailureWithoutSavepoint;
 
@@ -40,6 +43,9 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
         _currentUser = currentUser;
         _publisher = publisher;
         _logger = logger ?? NullLogger<ApplicationDbContext>.Instance;
+        // Use the interceptor installed on these options so staging and post-commit delivery share the same capture.
+        _permissionChanges = options.FindExtension<CoreOptionsExtension>()?.Interceptors?
+            .OfType<PermissionChangeInterceptor>().FirstOrDefault();
     }
 
     public DbSet<City> Cities { get; set; }
@@ -91,6 +97,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
         catch (Exception exception)
         {
             PreventCommitAfterFailedOutboxSave(exception, staged.Count);
+            RejectPartialPermissionSave(exception, staged);
             throw;
         }
         finally
@@ -115,6 +122,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
         catch (Exception exception)
         {
             PreventCommitAfterFailedOutboxSave(exception, staged.Count);
+            RejectPartialPermissionSave(exception, staged);
             throw;
         }
         finally
@@ -220,6 +228,12 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
 
     private void StageOutbox(PendingEvent[] events, List<EntityEntry<OutboxMessage>> staged)
     {
+        if (_permissionChanges is not null)
+        {
+            foreach (var message in _permissionChanges.Stage(this, TimeProvider.System.GetUtcNow()))
+                staged.Add(Set<OutboxMessage>().Add(message));
+        }
+
         foreach (var (_, domainEvent, userId) in events)
         {
             if (domainEvent is not UserPasswordChangedEvent changed || userId is not { } id)
@@ -253,6 +267,16 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
             (!Database.AutoSavepointsEnabled || !pending.Transaction.SupportsSavepoints))
         {
             _outboxSaveFailureWithoutSavepoint ??= ExceptionDispatchInfo.Capture(exception);
+        }
+    }
+
+    private void RejectPartialPermissionSave(Exception exception, List<EntityEntry<OutboxMessage>> staged)
+    {
+        if (Database.CurrentTransaction is { } transaction &&
+            (!Database.AutoSavepointsEnabled || !transaction.SupportsSavepoints) &&
+            staged.Any(entry => entry.Entity.Type == PermissionInvalidationV1.MessageType))
+        {
+            _permissionChanges!.RequireRollback(transaction.GetDbTransaction(), exception);
         }
     }
 

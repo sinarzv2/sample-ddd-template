@@ -1,4 +1,4 @@
-param([switch]$SkipSuite)
+param([switch]$SkipSuite, [switch]$SkipCluster, [switch]$NoBuild)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -77,7 +77,8 @@ try {
 
     # One container shares a loopback interface across the three Redis processes.
     # Matching host/client ports let the Windows client use the advertised endpoints.
-    $startCluster = @'
+    if (!$SkipCluster) {
+        $startCluster = @'
 set -eu
 umask 077
 printf 'user admin_%s on >%s ~* &* +@all\n' "$PERMISSION_CLUSTER_MARKER" "$PERMISSION_CLUSTER_ADMIN_PASSWORD" >/tmp/runner.acl
@@ -88,20 +89,25 @@ for port in 17379 17380 17381; do
 done
 exec sleep infinity
 '@
-    $startCluster = $startCluster.Replace([string][char]13, '')
-    $redisPorts = $ports | ForEach-Object { '-p', "127.0.0.1:${_}:${_}" }
-    $cluster = docker run -d --rm --network $network --name "$name-cluster" @redisPorts `
-        -e PERMISSION_CLUSTER_MARKER -e PERMISSION_CLUSTER_ADMIN_PASSWORD -e PERMISSION_CLUSTER_FAULT_PASSWORD $redisImage sh -c $startCluster
-    $containers.Add($cluster)
-    Wait-Ready {
-        docker inspect --format '{{.State.Running}}' $cluster | Out-Null
-        $PSNativeCommandUseErrorActionPreference = $false
-        $ready = @($ports | Where-Object { (docker exec $cluster redis-cli -p $_ PING 2>$null) -eq 'PONG' })
-        $ready.Count -eq $ports.Count
+        $startCluster = $startCluster.Replace([string][char]13, '')
+        $redisPorts = $ports | ForEach-Object { '-p', "127.0.0.1:${_}:${_}" }
+        $cluster = docker run -d --rm --network $network --name "$name-cluster" @redisPorts `
+            -e PERMISSION_CLUSTER_MARKER -e PERMISSION_CLUSTER_ADMIN_PASSWORD -e PERMISSION_CLUSTER_FAULT_PASSWORD $redisImage sh -c $startCluster
+        $containers.Add($cluster)
+        Wait-Ready {
+            docker inspect --format '{{.State.Running}}' $cluster | Out-Null
+            $PSNativeCommandUseErrorActionPreference = $false
+            $ready = @($ports | Where-Object { (docker exec $cluster redis-cli -p $_ PING 2>$null) -eq 'PONG' })
+            $ready.Count -eq $ports.Count
+        }
+        $nodes = $ports | ForEach-Object { "127.0.0.1:${_}" }
+        docker exec $cluster redis-cli --cluster create @nodes --cluster-replicas 0 --cluster-yes
+        Invoke-ClusterAcl setup
     }
-    $nodes = $ports | ForEach-Object { "127.0.0.1:${_}" }
-    docker exec $cluster redis-cli --cluster create @nodes --cluster-replicas 0 --cluster-yes
-    Invoke-ClusterAcl setup
+    Wait-Ready {
+        $PSNativeCommandUseErrorActionPreference = $false
+        (docker exec $redis redis-cli PING 2>$null) -eq 'PONG'
+    }
     Wait-Ready {
         [bool](docker logs $sql 2>&1 | Select-String -Quiet 'ready for client connections')
     }
@@ -116,13 +122,17 @@ exec sleep infinity
     $env:COUPON_TEST_SQL = $connection
     $env:PERSISTENCE_TEST_SQL = $connection
     Remove-Item Env:PERMISSION_TEST_CLUSTER -ErrorAction SilentlyContinue
-    dotnet clean sample-ddd-template.sln -c Release --verbosity quiet
-    dotnet build sample-ddd-template.sln -c Release
+    if (!$NoBuild) {
+        dotnet clean sample-ddd-template.sln -c Release --verbosity quiet
+        dotnet build sample-ddd-template.sln -c Release
+    }
     if (!$SkipSuite) {
         dotnet test sample-ddd-template.sln -c Release --no-build --logger 'console;verbosity=normal' --filter 'FullyQualifiedName!~PermissionCacheClusterTests'
     }
-    $env:PERMISSION_TEST_CLUSTER = $nodes -join ','
-    dotnet test tests/Api.IntegrationTests -c Release --no-build --logger 'console;verbosity=detailed' --filter 'FullyQualifiedName~PermissionCacheClusterTests'
+    if (!$SkipCluster) {
+        $env:PERMISSION_TEST_CLUSTER = $nodes -join ','
+        dotnet test tests/Api.IntegrationTests -c Release --no-build --logger 'console;verbosity=detailed' --filter 'FullyQualifiedName~PermissionCacheClusterTests'
+    }
 }
 finally {
     try {
