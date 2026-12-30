@@ -33,7 +33,7 @@ public sealed class ElasticsearchLoggingTests
             [Section + "Bootstrap"] = "unused-value"
         });
         using var client = api.CreateClient();
-        using var response = await client.GetAsync("/swagger/v2/swagger.json");
+        using var response = await client.GetAsync("/swagger/v2/swagger.json", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
@@ -97,6 +97,7 @@ public sealed class ElasticsearchLoggingTests
     [Fact]
     public async Task Api_logger_writes_an_authenticated_ecs_bulk_request_to_the_configured_stream()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         const string apiKey = "test-encoded-writer-key";
         const string stream = "logs-sample.ddd-regression";
         var marker = "step16a-" + Guid.NewGuid().ToString("N");
@@ -141,7 +142,7 @@ public sealed class ElasticsearchLoggingTests
 
             return Results.Json(new { took = 0, errors = false, items = Array.Empty<object>() });
         });
-        await stub.StartAsync();
+        await stub.StartAsync(cancellationToken: cancellationToken);
 
         await using (var api = new TestingApiFactory("Testing", new Dictionary<string, string?>
         {
@@ -155,7 +156,7 @@ public sealed class ElasticsearchLoggingTests
                 .LogInformation("Synthetic API log {Marker}", marker);
         }
 
-        var write = await received.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        var write = await received.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken: cancellationToken);
         Assert.Equal(stream, write.Target);
         Assert.Equal("ApiKey " + apiKey, write.Authorization);
         Assert.True(write.Event.GetProperty("@timestamp").TryGetDateTimeOffset(out _));

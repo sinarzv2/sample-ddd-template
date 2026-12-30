@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Application.Abstractions;
 using Infrastructure.Identity.Persistence;
@@ -11,7 +12,6 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using StackExchange.Redis;
 using Xunit;
-using Xunit.Abstractions;
 using static Api.IntegrationTests.PermissionCacheKeysTests;
 
 namespace Api.IntegrationTests;
@@ -416,7 +416,9 @@ public sealed class PermissionClusterFactAttribute : FactAttribute
 {
     internal const string RedisVariable = "PERMISSION_TEST_CLUSTER";
 
-    public PermissionClusterFactAttribute()
+    public PermissionClusterFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RedisVariable)) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")))

@@ -29,6 +29,7 @@ public sealed class ApiV2ContractTests
     [Fact]
     public async Task Routing_binding_and_auth_errors_preserve_status_and_protocol_headers()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var factory = new TestingApiFactory("Production");
         using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddAuthentication(options => options.DefaultAuthenticateScheme = RevokeTestAuthenticationHandler.SchemeName)
@@ -36,39 +37,40 @@ public sealed class ApiV2ContractTests
                     RevokeTestAuthenticationHandler.SchemeName, _ => { })));
         using var client = CreateLoopbackClient(host);
         client.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
-        using var missing = await client.GetAsync("/api/v2/account/missing");
+        using var missing = await client.GetAsync("/api/v2/account/missing", cancellationToken: cancellationToken);
         await ReadEnvelope(missing, HttpStatusCode.NotFound, Errors.RouteNotFound);
-        using var wrongMethod = await client.GetAsync("/api/v2/account/login");
+        using var wrongMethod = await client.GetAsync("/api/v2/account/login", cancellationToken: cancellationToken);
         await ReadEnvelope(wrongMethod, HttpStatusCode.MethodNotAllowed, Errors.MethodNotAllowed);
         Assert.Equal("POST", Assert.Single(wrongMethod.Content.Headers.Allow));
 
         using var broken = new StringContent("{\"userName\":", Encoding.UTF8, "application/json");
-        using var malformed = await client.PostAsync("/api/v2/account/login", broken);
+        using var malformed = await client.PostAsync("/api/v2/account/login", broken, cancellationToken: cancellationToken);
         await ReadEnvelope(malformed, HttpStatusCode.BadRequest, Errors.InvalidJson);
         using var text = new StringContent("disposable-marker");
-        using var media = await client.PostAsync("/api/v2/account/login", text);
+        using var media = await client.PostAsync("/api/v2/account/login", text, cancellationToken: cancellationToken);
         await ReadEnvelope(media, HttpStatusCode.UnsupportedMediaType, Errors.UnsupportedMediaType);
-        using var conflicting = await client.PostAsJsonAsync("/api/v2/account/login?api-version=1", new { });
+        using var conflicting = await client.PostAsJsonAsync("/api/v2/account/login?api-version=1", new { }, cancellationToken: cancellationToken);
         await ReadEnvelope(conflicting, HttpStatusCode.BadRequest, Errors.AmbiguousApiVersion);
-        using var unspecified = await client.GetAsync("/api/weatherforecast");
+        using var unspecified = await client.GetAsync("/api/weatherforecast", cancellationToken: cancellationToken);
         await ReadEnvelope(unspecified, HttpStatusCode.BadRequest, Errors.ApiVersionRequired);
 
-        using var challenge = await client.PostAsync("/api/v2/account/changepassword", null);
+        using var challenge = await client.PostAsync("/api/v2/account/changepassword", null, cancellationToken: cancellationToken);
         await ReadEnvelope(challenge, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn);
         var bearer = Assert.Single(challenge.Headers.WwwAuthenticate);
         Assert.Equal("Bearer", bearer.Scheme);
         Assert.Null(bearer.Parameter);
 
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Other.Permission");
-        using var forbiddenWeather = await client.GetAsync("/api/v2/weatherforecast");
+        using var forbiddenWeather = await client.GetAsync("/api/v2/weatherforecast", cancellationToken: cancellationToken);
         await ReadEnvelope(forbiddenWeather, HttpStatusCode.Forbidden, Errors.AuthorizationFailed);
-        using var forbiddenRevoke = await client.PostAsync($"/api/v2/account/revoke/{Guid.NewGuid()}", null);
+        using var forbiddenRevoke = await client.PostAsync($"/api/v2/account/revoke/{Guid.NewGuid()}", null, cancellationToken: cancellationToken);
         await ReadEnvelope(forbiddenRevoke, HttpStatusCode.Forbidden, Errors.AuthorizationFailed);
     }
 
     [Fact]
     public async Task Exceptions_are_sanitized_and_non_api_responses_keep_their_own_format()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         var handler = new Mock<ICommandHandler<LoginCommand, TokenDto>>(MockBehavior.Strict);
         handler.Setup(m => m.Handle(It.IsAny<LoginCommand>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("disposable-marker"));
@@ -79,12 +81,12 @@ public sealed class ApiV2ContractTests
             services.AddSingleton(handler.Object);
         }));
         using var client = CreateLoopbackClient(host);
-        using var failed = await client.PostAsJsonAsync("/api/v2/account/login", new { userName = "test", password = "Disposable_1" });
+        using var failed = await client.PostAsJsonAsync("/api/v2/account/login", new { userName = "test", password = "Disposable_1" }, cancellationToken: cancellationToken);
         await ReadEnvelope(failed, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
-        using var missing = await client.GetAsync("/not-an-api-endpoint");
+        using var missing = await client.GetAsync("/not-an-api-endpoint", cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-        Assert.Empty(await missing.Content.ReadAsByteArrayAsync());
-        using var swagger = await client.GetAsync("/swagger-ui.css");
+        Assert.Empty(await missing.Content.ReadAsByteArrayAsync(cancellationToken: cancellationToken));
+        using var swagger = await client.GetAsync("/swagger-ui.css", cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.OK, swagger.StatusCode);
         Assert.Equal("text/css", swagger.Content.Headers.ContentType?.MediaType);
     }
@@ -92,26 +94,27 @@ public sealed class ApiV2ContractTests
     [Fact]
     public async Task Empty_responses_problem_details_and_bodyless_requests_follow_the_same_contract()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var factory = new TestingApiFactory("Production");
         using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddControllers().AddApplicationPart(typeof(ContractProbeController).Assembly)));
         using var client = CreateLoopbackClient(host);
 
-        using var conflict = await client.GetAsync("/api/contract-probe/conflict");
+        using var conflict = await client.GetAsync("/api/contract-probe/conflict", cancellationToken: cancellationToken);
         await ReadEnvelope(conflict, HttpStatusCode.Conflict, Errors.InvalidRequest);
-        using var limited = await client.GetAsync("/api/contract-probe/status/429");
+        using var limited = await client.GetAsync("/api/contract-probe/status/429", cancellationToken: cancellationToken);
         await ReadEnvelope(limited, HttpStatusCode.TooManyRequests, Errors.InvalidRequest);
         Assert.Equal(TimeSpan.FromSeconds(15), limited.Headers.RetryAfter?.Delta);
 
         using var head = new HttpRequestMessage(HttpMethod.Head, "/api/contract-probe/conflict");
-        using var headResponse = await client.SendAsync(head);
+        using var headResponse = await client.SendAsync(head, cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.Conflict, headResponse.StatusCode);
-        Assert.Empty(await headResponse.Content.ReadAsByteArrayAsync());
+        Assert.Empty(await headResponse.Content.ReadAsByteArrayAsync(cancellationToken: cancellationToken));
         foreach (var status in new[] { HttpStatusCode.NoContent, HttpStatusCode.NotModified })
         {
-            using var empty = await client.GetAsync($"/api/contract-probe/status/{(int)status}");
+            using var empty = await client.GetAsync($"/api/contract-probe/status/{(int)status}", cancellationToken: cancellationToken);
             Assert.Equal(status, empty.StatusCode);
-            Assert.Empty(await empty.Content.ReadAsByteArrayAsync());
+            Assert.Empty(await empty.Content.ReadAsByteArrayAsync(cancellationToken: cancellationToken));
         }
     }
 
@@ -132,7 +135,7 @@ public sealed class ApiV2ContractTests
             services.AddSingleton(handler.Object);
         }));
         using var client = CreateLoopbackClient(host);
-        using var response = await client.PostAsJsonAsync(path, new { userName = "test", password = "Disposable_1" });
+        using var response = await client.PostAsJsonAsync(path, new { userName = "test", password = "Disposable_1" }, cancellationToken: TestContext.Current.CancellationToken);
         var data = await ReadEnvelope(response, HttpStatusCode.OK, hasData: true);
         Assert.Equal("disposable-access", ReadToken(data).AccessToken);
     }
@@ -150,7 +153,7 @@ public sealed class ApiV2ContractTests
     {
         using var factory = new TestingApiFactory("Production");
         using var client = CreateLoopbackClient(factory);
-        using var response = await client.PostAsJsonAsync(path, new { });
+        using var response = await client.PostAsJsonAsync(path, new { }, cancellationToken: TestContext.Current.CancellationToken);
         await ReadEnvelope(response, status, Errors.ResourceManager.GetString(error));
     }
 
@@ -159,11 +162,12 @@ public sealed class ApiV2ContractTests
     [InlineData("v2")]
     public async Task OpenApi_matches_the_versioned_success_error_and_oauth_contracts(string version)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var factory = new TestingApiFactory();
         using var client = CreateLoopbackClient(factory);
-        using var response = await client.GetAsync($"/swagger/{version}/swagger.json");
+        using var response = await client.GetAsync($"/swagger/{version}/swagger.json", cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken: cancellationToken));
         var root = json.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         Assert.Equal(version, root.GetProperty("info").GetProperty("version").GetString());

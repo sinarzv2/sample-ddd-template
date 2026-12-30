@@ -11,6 +11,7 @@ using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -42,6 +43,7 @@ using Assert = Xunit.Assert;
 
 namespace Api.IntegrationTests;
 
+[Collection(nameof(DisposableRedisCollection))]
 public sealed class AccountLifecycleTests : IAsyncLifetime
 {
     private const string UserName = "disposable-user";
@@ -59,15 +61,30 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     private readonly PasswordChangeRecorder _recorder = new();
     private WebApplicationFactory<Program> _host = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
-        _host = WithDatabase(_factory);
-
-        var scope = _host.Services.CreateAsyncScope();
-        _databaseLifetime = scope;
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        await db.Database.OpenConnectionAsync();
-        await db.Database.EnsureCreatedAsync();
+        try
+        {
+            _host = WithDatabase(_factory);
+            var scope = _host.Services.CreateAsyncScope();
+            _databaseLifetime = scope;
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await db.Database.OpenConnectionAsync();
+            await db.Database.EnsureCreatedAsync();
+        }
+        catch (Exception initializationError)
+        {
+            // xUnit v3 does not dispose a test instance whose initialization throws.
+            try
+            {
+                await DisposeAsync();
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException(initializationError, cleanupError);
+            }
+            throw;
+        }
     }
 
     private WebApplicationFactory<Program> WithDatabase(TestingApiFactory factory) =>
@@ -80,13 +97,12 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             services.AddSingleton<IDomainEventHandler<UserPasswordChangedEvent>>(_recorder);
         }));
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
+        await using var factory = _factory;
+        await using var host = _host;
         if (_databaseLifetime is { } scope)
             await scope.DisposeAsync();
-        if (_host is not null)
-            await _host.DisposeAsync();
-        await _factory.DisposeAsync();
     }
 
     [Theory]
@@ -94,6 +110,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     [InlineData("/api", "?api-version=2")]
     public async Task V2_http_lifecycle_uses_the_same_handlers_and_returns_envelopes(string prefix, string versionQuery)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var host = WithDatabase(_factory);
         using var client = ApiV2ContractTests.CreateLoopbackClient(host);
         await using var scope = host.Services.CreateAsyncScope();
@@ -105,75 +122,75 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         string AccountPath(string action) => $"{prefix}/account/{action}{versionQuery}";
         var weatherPath = $"{prefix}/weatherforecast{versionQuery}";
-        using var registration = await client.PostAsJsonAsync(AccountPath("register"), Register());
+        using var registration = await client.PostAsJsonAsync(AccountPath("register"), Register(), cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(registration, HttpStatusCode.OK);
 
-        using var invalidLogin = await client.PostAsJsonAsync(AccountPath("login"), Login(NewPassword));
+        using var invalidLogin = await client.PostAsJsonAsync(AccountPath("login"), Login(NewPassword), cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(invalidLogin, HttpStatusCode.BadRequest, Errors.InvalidUsernameOrPassword);
-        using var login = await client.PostAsJsonAsync(AccountPath("login"), Login(OldPassword));
+        using var login = await client.PostAsJsonAsync(AccountPath("login"), Login(OldPassword), cancellationToken: cancellationToken);
         var token = ApiV2ContractTests.ReadToken(await ApiV2ContractTests.ReadEnvelope(login, HttpStatusCode.OK, hasData: true));
 
-        using var anonymousWeather = await client.GetAsync(weatherPath);
+        using var anonymousWeather = await client.GetAsync(weatherPath, cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(anonymousWeather, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn);
         Assert.Equal("Bearer", Assert.Single(anonymousWeather.Headers.WwwAuthenticate).Scheme);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
-        using var weather = await client.GetAsync(weatherPath);
+        using var weather = await client.GetAsync(weatherPath, cancellationToken: cancellationToken);
         var forecast = await ApiV2ContractTests.ReadEnvelope(weather, HttpStatusCode.OK, hasData: true);
         Assert.Equal(5, forecast.GetArrayLength());
         Assert.All(forecast.EnumerateArray(), entry => Assert.True(entry.TryGetProperty("temperatureC", out _)));
-        using var legacyWeather = await client.GetAsync("/api/v1/weatherforecast");
+        using var legacyWeather = await client.GetAsync("/api/v1/weatherforecast", cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.OK, legacyWeather.StatusCode);
-        Assert.Equal(5, (await legacyWeather.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength());
+        Assert.Equal(5, (await legacyWeather.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken)).GetArrayLength());
 
-        using var refresh = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(token));
+        using var refresh = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(token), cancellationToken: cancellationToken);
         var rotated = ApiV2ContractTests.ReadToken(await ApiV2ContractTests.ReadEnvelope(refresh, HttpStatusCode.OK, hasData: true));
         Assert.True(rotated.RefreshToken != token.RefreshToken);
-        using var replay = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(token));
+        using var replay = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(token), cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(replay, HttpStatusCode.BadRequest, Errors.InvalidRefreshToken);
 
-        using var unknownUser = await client.PostAsync(AccountPath($"revoke/{Guid.NewGuid()}"), null);
+        using var unknownUser = await client.PostAsync(AccountPath($"revoke/{Guid.NewGuid()}"), null, cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(unknownUser, HttpStatusCode.BadRequest, Errors.UserNotFound);
         var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>().FindByNameAsync(UserName);
         Assert.NotNull(user);
-        using var revoke = await client.PostAsync(AccountPath($"revoke/{user.Id}"), null);
+        using var revoke = await client.PostAsync(AccountPath($"revoke/{user.Id}"), null, cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(revoke, HttpStatusCode.OK);
-        using var revokedRefresh = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(rotated));
+        using var revokedRefresh = await client.PostAsJsonAsync(AccountPath("refresh"), Refresh(rotated), cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(revokedRefresh, HttpStatusCode.BadRequest, Errors.InvalidRefreshToken);
 
         using var invalidChange = await client.PostAsJsonAsync(AccountPath("changepassword"), new ChangePasswordCommand
         {
             CurrentPassword = NewPassword, NewPassword = OldPassword, ConfirmNewPassword = OldPassword
-        });
+        }, cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(invalidChange, HttpStatusCode.BadRequest, Errors.InvalidCurrentPassword);
         using var changed = await client.PostAsJsonAsync(AccountPath("changepassword"), new ChangePasswordCommand
         {
             CurrentPassword = OldPassword, NewPassword = NewPassword, ConfirmNewPassword = NewPassword
-        });
+        }, cancellationToken: cancellationToken);
         await ApiV2ContractTests.ReadEnvelope(changed, HttpStatusCode.OK);
 
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["username"] = UserName, ["password"] = NewPassword, ["grant_type"] = "password"
         });
-        using var legacyLogin = await client.PostAsync("/api/v1/account/login", form);
+        using var legacyLogin = await client.PostAsync("/api/v1/account/login", form, cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.OK, legacyLogin.StatusCode);
-        var legacyToken = ApiV2ContractTests.ReadToken(await legacyLogin.Content.ReadFromJsonAsync<JsonElement>());
-        using var legacyRefresh = await client.PostAsJsonAsync("/api/v1/account/refresh", Refresh(legacyToken));
+        var legacyToken = ApiV2ContractTests.ReadToken(await legacyLogin.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken));
+        using var legacyRefresh = await client.PostAsJsonAsync("/api/v1/account/refresh", Refresh(legacyToken), cancellationToken: cancellationToken);
         ApiV2ContractTests.ReadToken(await ApiV2ContractTests.ReadEnvelope(legacyRefresh, HttpStatusCode.OK, hasData: true));
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", legacyToken.AccessToken);
-        using var legacyRevoke = await client.PostAsync($"/api/v1/account/revoke/{user.Id}", null);
+        using var legacyRevoke = await client.PostAsync($"/api/v1/account/revoke/{user.Id}", null, cancellationToken: cancellationToken);
         using var legacyChange = await client.PostAsJsonAsync("/api/v1/account/changepassword", new ChangePasswordCommand
         {
             CurrentPassword = NewPassword, NewPassword = OldPassword, ConfirmNewPassword = OldPassword
-        });
+        }, cancellationToken: cancellationToken);
         var legacyRegistration = Register("legacy-disposable", email: "legacy-disposable@example.test");
-        using var legacyRegister = await client.PostAsJsonAsync("/api/v1/account/register", legacyRegistration);
+        using var legacyRegister = await client.PostAsJsonAsync("/api/v1/account/register", legacyRegistration, cancellationToken: cancellationToken);
         foreach (var response in new[] { legacyRevoke, legacyChange, legacyRegister })
         {
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-            Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync(cancellationToken: cancellationToken));
         }
     }
 
@@ -271,13 +288,14 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     [Fact]
     public async Task Registration_rolls_back_when_default_role_is_missing_and_can_be_retried()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         await Assert.ThrowsAsync<InvalidOperationException>(() => Handle(Register()));
 
         await using (var scope = _host.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            Assert.False(await db.Users.AnyAsync());
-            Assert.False(await db.UserRoles.AnyAsync());
+            Assert.False(await db.Users.AnyAsync(cancellationToken: cancellationToken));
+            Assert.False(await db.UserRoles.AnyAsync(cancellationToken: cancellationToken));
         }
 
         await RegisterWithRole();
@@ -293,6 +311,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     [InlineData(false)]
     public async Task Disabled_or_locked_account_cannot_log_in_or_refresh(bool disabled)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         await RegisterWithRole();
         var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
@@ -313,12 +332,12 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         await using (var scope = _host.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var user = await db.Users.SingleAsync();
+            var user = await db.Users.SingleAsync(cancellationToken: cancellationToken);
             if (disabled)
                 db.Entry(user).Property(account => account.IsActive).CurrentValue = false;
             else
                 user.LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(10);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken: cancellationToken);
         }
 
         var deniedLogin = await Handle(Login(OldPassword));
@@ -333,6 +352,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     [Fact]
     public async Task Simultaneous_refreshes_from_independent_contexts_have_exactly_one_winner()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         await RegisterWithRole();
         var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
@@ -343,11 +363,13 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         var firstDb = first.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var secondDb = second.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.NotSame(firstDb, secondDb);
+        var firstHandler = first.ServiceProvider.GetRequiredService<ICommandHandler<RefreshTokenCommand, TokenDto>>();
+        var secondHandler = second.ServiceProvider.GetRequiredService<ICommandHandler<RefreshTokenCommand, TokenDto>>();
 
         _concurrentSaves.Arm();
         var results = await Task.WhenAll(
-            first.ServiceProvider.GetRequiredService<ICommandHandler<RefreshTokenCommand, TokenDto>>().Handle(refresh),
-            second.ServiceProvider.GetRequiredService<ICommandHandler<RefreshTokenCommand, TokenDto>>().Handle(refresh));
+            firstHandler.Handle(refresh, cancellationToken),
+            secondHandler.Handle(refresh, cancellationToken));
 
         Assert.NotSame(_connections.ConnectionFor(firstDb), _connections.ConnectionFor(secondDb));
         var winner = Assert.Single(results.Where(result => result.IsSuccess));
@@ -369,7 +391,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
 
         await using var scope = _host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var storedUser = await db.Users.SingleAsync();
+        var storedUser = await db.Users.SingleAsync(cancellationToken: TestContext.Current.CancellationToken);
         var rawToken = second.Data.RefreshToken!;
         var expectedDigest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
         Assert.Equal(expectedDigest, storedUser.RefreshTokenDigest);
@@ -411,7 +433,8 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var expiredAt = DateTime.UtcNow.AddMinutes(-1);
         Assert.Equal(1, await db.Users.Where(user => user.UserName == UserName)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.RefreshTokenExpiresAtUtc, expiredAt)));
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.RefreshTokenExpiresAtUtc, expiredAt),
+                TestContext.Current.CancellationToken));
 
         AssertRefreshRejected(await Handle(Refresh(login.Data)));
     }
@@ -445,6 +468,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     [InlineData(false)]
     public async Task Previously_issued_access_token_can_still_authenticate_after_password_change_or_revoke(bool changePassword)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         await RegisterWithRole();
         var login = await Handle(Login(OldPassword));
         Assert.True(login.IsSuccess);
@@ -464,9 +488,9 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             CurrentPassword = "Wrong_123",
             NewPassword,
             ConfirmNewPassword = NewPassword
-        });
+        }, cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken);
         Assert.Equal(Errors.InvalidCurrentPassword.CleanString(), body.GetProperty("errors")[0].GetString());
     }
 
@@ -691,7 +715,9 @@ public sealed class LifecycleRedisFactAttribute : FactAttribute
 {
     internal const string EndpointVariable = "STEP6_TEST_REDIS_ENDPOINT";
 
-    public LifecycleRedisFactAttribute()
+    public LifecycleRedisFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EndpointVariable)))
             Skip = $"Set {EndpointVariable} to a disposable Redis endpoint.";

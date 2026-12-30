@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -29,12 +30,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
 using Xunit;
-using Xunit.Abstractions;
 using LegacyPermissionLookup = Infrastructure.Permissions.RequestPermissionLookup;
 using Role = Domain.Aggregates.Identity.Role;
 
 namespace Api.IntegrationTests;
 
+[Collection(nameof(DisposableRedisCollection))]
 public sealed class PermissionCacheTests : IAsyncLifetime
 {
     private const string Weather = "/api/v1/WeatherForecast";
@@ -55,6 +56,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     private HttpClient _client = null!;
     private HttpClient _other = null!;
     private ConnectionMultiplexer _redis = null!;
+    private bool _databaseMigrationStarted;
     private string _token = null!;
     private Guid _userId;
 
@@ -63,7 +65,28 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     private static string RedisEndpoint => Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS")!;
     private static string SqlEndpoint => Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
+    {
+        try
+        {
+            await InitializeServicesAsync();
+        }
+        catch (Exception initializationError)
+        {
+            // xUnit v3 does not dispose a test instance whose initialization throws.
+            try
+            {
+                await DisposeAsync();
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException(initializationError, cleanupError);
+            }
+            throw;
+        }
+    }
+
+    private async ValueTask InitializeServicesAsync()
     {
         // The fixture uses INFO command statistics and ACL changes on the disposable server.
         var adminOptions = ConfigurationOptions.Parse(RedisEndpoint);
@@ -73,6 +96,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         _second = CreateHost();
         await using var scope = _first.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        _databaseMigrationStarted = true;
         await db.Database.MigrateAsync();
         var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
         Assert.True((await roles.CreateAsync(IdentityRoleRecord.FromDomain(Role.Create("Weather").Data))).Succeeded);
@@ -89,17 +113,22 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         _other = CreateClient(_second);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        if (_first is not null)
+        using var redis = _redis;
+        try
         {
-            await using var scope = _first.Services.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureDeletedAsync();
+            if (_databaseMigrationStarted)
+            {
+                await using var scope = _first.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureDeletedAsync();
+            }
         }
-
-        foreach (var host in Enumerable.Reverse(_hosts))
-            await host.DisposeAsync();
-        _redis?.Dispose();
+        finally
+        {
+            foreach (var host in Enumerable.Reverse(_hosts))
+                await host.DisposeAsync();
+        }
     }
 
     [PermissionServicesFact]
@@ -560,9 +589,15 @@ public sealed class PermissionCacheTests : IAsyncLifetime
     }
 }
 
+// The lifecycle cases use the same Redis container that the permission cases pause.
+[CollectionDefinition(nameof(DisposableRedisCollection))]
+public sealed class DisposableRedisCollection;
+
 public sealed class PermissionServicesFactAttribute : FactAttribute
 {
-    public PermissionServicesFactAttribute(bool needsDocker = false)
+    public PermissionServicesFactAttribute(bool needsDocker = false,
+        [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS")) ||

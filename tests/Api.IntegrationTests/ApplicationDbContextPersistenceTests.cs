@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Application.Abstractions;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Provinces;
@@ -257,7 +258,9 @@ public sealed class PersistenceSqlServerFactAttribute : FactAttribute
 {
     internal const string ConnectionStringVariable = "PERSISTENCE_TEST_SQL";
 
-    public PersistenceSqlServerFactAttribute()
+    public PersistenceSqlServerFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionStringVariable)))
             Skip = $"Set {ConnectionStringVariable} to a disposable SQL Server connection string.";

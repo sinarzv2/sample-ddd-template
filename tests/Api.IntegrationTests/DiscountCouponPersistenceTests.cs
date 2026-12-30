@@ -27,6 +27,7 @@ using Moq;
 using System.Data.Common;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace Api.IntegrationTests;
@@ -677,7 +678,9 @@ public sealed class CouponSqlServerFactAttribute : FactAttribute
 {
     internal const string ConnectionStringVariable = "COUPON_TEST_SQL";
 
-    public CouponSqlServerFactAttribute()
+    public CouponSqlServerFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionStringVariable)))
             Skip = $"Set {ConnectionStringVariable} to a disposable SQL Server connection string.";

@@ -369,6 +369,7 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     [InlineData(true)]
     public async Task Registration_validates_once_and_only_dispatches_a_valid_command(bool usernameTaken)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         const string username = "Step15Probe";
         const string password = "DisposableTest_1";
         var accounts = new Mock<IAccountRegistration>(MockBehavior.Strict);
@@ -394,9 +395,9 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         };
 
         if (usernameTaken)
-            await Assert.ThrowsAsync<MultiplyMessageException>(() => handler.Handle(command));
+            await Assert.ThrowsAsync<MultiplyMessageException>(() => handler.Handle(command, cancellationToken: cancellationToken));
         else
-            Assert.True((await handler.Handle(command)).IsSuccess);
+            Assert.True((await handler.Handle(command, cancellationToken: cancellationToken)).IsSuccess);
 
         accounts.Verify(service => service.IsUsernameTakenAsync(username), Times.Once);
         accounts.Verify(service => service.RegisterAsync(It.IsAny<User>(), password, It.IsAny<CancellationToken>()),

@@ -62,7 +62,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             userName = UserName, password = Password, confirmPassword = Password,
             email = "baseline@example.test", phoneNumber = "09120000000",
             firstName = "Test", lastName = "User", gender = 1, birthDate = "1995-01-02T00:00:00"
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertNoContentOrError(response, succeeds);
         handler.VerifyAll();
@@ -84,7 +84,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             ["username"] = UserName,
             ["password"] = Password
         });
-        using var response = await client.PostAsync($"{AccountRoute}/Login", form);
+        using var response = await client.PostAsync($"{AccountRoute}/Login", form, cancellationToken: TestContext.Current.CancellationToken);
 
         if (succeeds)
         {
@@ -106,7 +106,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/Login", new
         {
             userName = UserName, password = Password
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         using var json = await ReadJson(response, HttpStatusCode.BadRequest);
         AssertKeys(json.RootElement, "isSuccess", "successes", "errors");
@@ -133,7 +133,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
             ["password"] = Password
         });
 
-        using var response = await client.PostAsync($"{AccountRoute}/Login", form);
+        using var response = await client.PostAsync($"{AccountRoute}/Login", form, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertError(response, HttpStatusCode.BadRequest, messages[0]);
         handler.VerifyAll();
@@ -155,7 +155,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
         {
             currentPassword = Password, newPassword = NewPassword, confirmNewPassword = NewPassword
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertNoContentOrError(response, succeeds);
         handler.VerifyAll();
@@ -175,7 +175,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/Refresh", new
         {
             accessToken = "old-access", refreshToken = "old-refresh"
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         if (succeeds)
         {
@@ -208,7 +208,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Account.Revoke");
-        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{userId}", null);
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{userId}", null, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertNoContentOrError(response, succeeds);
         handler.VerifyAll();
@@ -224,7 +224,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var client = CreateClient(host);
         if (permission is not null)
             client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, permission);
-        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{Guid.NewGuid()}", null);
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{Guid.NewGuid()}", null, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertError(response, status);
         handler.VerifyNoOtherCalls();
@@ -265,7 +265,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             IssueToken(host, "Account.Revoke", callerId.ToString()));
 
-        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{targetId}", null);
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{targetId}", null, cancellationToken: TestContext.Current.CancellationToken);
 
         if (useTokenClaim)
         {
@@ -288,7 +288,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var host = WithHandler(handler.Object);
         using var client = CreateClient(host);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Account.Revoke");
-        using var response = await client.PostAsync($"{AccountRoute}/Revoke/invalid-guid", null);
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/invalid-guid", null, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertError(response, HttpStatusCode.BadRequest);
         handler.VerifyNoOtherCalls();
@@ -313,7 +313,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         }
 
         var route = action == "Revoke" ? $"{AccountRoute}/Revoke/{Guid.NewGuid()}" : $"{AccountRoute}/{action}";
-        using var response = await client.PostAsync(route, null);
+        using var response = await client.PostAsync(route, null, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertBearerChallenge(response);
     }
@@ -325,7 +325,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var client = CreateClient(production);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid-test-bearer");
         using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = UserName });
-        using var response = await client.PostAsync($"{AccountRoute}/Login", form);
+        using var response = await client.PostAsync($"{AccountRoute}/Login", form, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertError(response, HttpStatusCode.BadRequest);
         Assert.Empty(response.Headers.WwwAuthenticate);
@@ -343,7 +343,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var client = CreateClient(production);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             IssueToken(production, "Account.Revoke", userId: "invalid-guid"));
-        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{Guid.NewGuid()}", null);
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/{Guid.NewGuid()}", null, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertBearerChallenge(response);
     }
@@ -356,7 +356,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var production = new TestingApiFactory("Production");
         using var client = CreateClient(production);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueToken(production, permission));
-        using var response = await client.PostAsync($"{AccountRoute}/Revoke/invalid-guid", null);
+        using var response = await client.PostAsync($"{AccountRoute}/Revoke/invalid-guid", null, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertError(response, status);
         Assert.Empty(response.Headers.WwwAuthenticate);
@@ -371,7 +371,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
         {
             currentPassword = Password, newPassword = "Disposable2", confirmNewPassword = Password
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertError(response, HttpStatusCode.BadRequest, Validations.ConfirmPassword.CleanString());
     }
@@ -393,7 +393,7 @@ public class AccountContractTests : IClassFixture<TestingApiFactory>
         using var response = await client.PostAsJsonAsync($"{AccountRoute}/ChangePassword", new
         {
             currentPassword = Password, newPassword = NewPassword, confirmNewPassword = NewPassword
-        });
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         if (exceptionType == typeof(InvalidOperationException))
             await AssertError(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError.CleanString());

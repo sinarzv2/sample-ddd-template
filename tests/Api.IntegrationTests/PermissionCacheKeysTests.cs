@@ -2,7 +2,6 @@ using System.Text;
 using Infrastructure.Permissions;
 using StackExchange.Redis;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Api.IntegrationTests;
 

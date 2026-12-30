@@ -37,6 +37,7 @@ public sealed class ProductionFailureMessageTests
     [InlineData("en-US")]
     public async Task Binding_and_required_errors_have_exact_safe_messages(string culture)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var factory = new TestingApiFactory("Production");
         using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddAuthentication(options => options.DefaultAuthenticateScheme = RevokeTestAuthenticationHandler.SchemeName)
@@ -45,36 +46,36 @@ public sealed class ProductionFailureMessageTests
         using var client = CreateClient(host, culture);
 
         using var brokenJson = new StringContent("{\"accessToken\":\"" + Input, Encoding.UTF8, "application/json");
-        using var malformed = await client.PostAsync(Route + "/Refresh", brokenJson);
+        using var malformed = await client.PostAsync(Route + "/Refresh", brokenJson, cancellationToken: cancellationToken);
         await AssertErrors(malformed, HttpStatusCode.BadRequest, Errors.InvalidJson);
 
-        using var wrongType = await client.PostAsJsonAsync(Route + "/Refresh", new { accessToken = new { value = Input } });
+        using var wrongType = await client.PostAsJsonAsync(Route + "/Refresh", new { accessToken = new { value = Input } }, cancellationToken: cancellationToken);
         await AssertErrors(wrongType, HttpStatusCode.BadRequest, Errors.InvalidJson);
 
         using var plainText = new StringContent(Input);
-        using var unsupportedMedia = await client.PostAsync(Route + "/Refresh", plainText);
+        using var unsupportedMedia = await client.PostAsync(Route + "/Refresh", plainText, cancellationToken: cancellationToken);
         await AssertErrors(unsupportedMedia, HttpStatusCode.UnsupportedMediaType, Errors.UnsupportedMediaType);
 
         using var emptyJson = new StringContent("", Encoding.UTF8, "application/json");
-        using var missingBody = await client.PostAsync(Route + "/Refresh", emptyJson);
+        using var missingBody = await client.PostAsync(Route + "/Refresh", emptyJson, cancellationToken: cancellationToken);
         await AssertErrors(missingBody, HttpStatusCode.BadRequest, Errors.RequestBodyRequired);
 
         var accessRequired = string.Format(Validations.Required, DataDictionary.AccessToken);
         var refreshRequired = string.Format(Validations.Required, DataDictionary.RefreshToken);
-        using var missingFields = await client.PostAsJsonAsync(Route + "/Refresh", new { });
+        using var missingFields = await client.PostAsJsonAsync(Route + "/Refresh", new { }, cancellationToken: cancellationToken);
         await AssertErrors(missingFields, HttpStatusCode.BadRequest, accessRequired, refreshRequired);
 
-        using var nullFields = await client.PostAsJsonAsync(Route + "/Refresh", new { accessToken = (string?)null, refreshToken = (string?)null });
+        using var nullFields = await client.PostAsJsonAsync(Route + "/Refresh", new { accessToken = (string?)null, refreshToken = (string?)null }, cancellationToken: cancellationToken);
         await AssertErrors(nullFields, HttpStatusCode.BadRequest, accessRequired, refreshRequired);
 
-        using var anonymous = await client.PostAsync(Route + "/Revoke/" + Input, null);
+        using var anonymous = await client.PostAsync(Route + "/Revoke/" + Input, null, cancellationToken: cancellationToken);
         await AssertErrors(anonymous, HttpStatusCode.Unauthorized, Errors.YouAreNotLoggedIn);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Other.Permission");
-        using var forbidden = await client.PostAsync(Route + "/Revoke/" + Input, null);
+        using var forbidden = await client.PostAsync(Route + "/Revoke/" + Input, null, cancellationToken: cancellationToken);
         await AssertErrors(forbidden, HttpStatusCode.Forbidden, Errors.AuthorizationFailed);
         client.DefaultRequestHeaders.Remove(RevokeTestAuthenticationHandler.PermissionHeader);
         client.DefaultRequestHeaders.Add(RevokeTestAuthenticationHandler.PermissionHeader, "Account.Revoke");
-        using var invalidRouteValue = await client.PostAsync(Route + "/Revoke/" + Input, null);
+        using var invalidRouteValue = await client.PostAsync(Route + "/Revoke/" + Input, null, cancellationToken: cancellationToken);
         await AssertErrors(invalidRouteValue, HttpStatusCode.BadRequest, Errors.InvalidRequest);
     }
 
@@ -83,13 +84,14 @@ public sealed class ProductionFailureMessageTests
     [InlineData("en-US")]
     public async Task Unsupported_url_version_returns_a_localized_404_without_request_details(string culture)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var factory = new TestingApiFactory("Production");
         using var client = CreateClient(factory, culture);
-        using var response = await client.PostAsJsonAsync("/api/v999/Account/Refresh?marker=" + Input, new { });
+        using var response = await client.PostAsJsonAsync("/api/v999/Account/Refresh?marker=" + Input, new { }, cancellationToken: cancellationToken);
         await AssertErrors(response, HttpStatusCode.NotFound, Errors.RouteNotFound);
 
         client.DefaultRequestHeaders.Accept.ParseAdd("text/plain");
-        using var conflicting = await client.PostAsJsonAsync(Route + "/Refresh?api-version=999&marker=" + Input, new { });
+        using var conflicting = await client.PostAsJsonAsync(Route + "/Refresh?api-version=999&marker=" + Input, new { }, cancellationToken: cancellationToken);
         await AssertErrors(conflicting, HttpStatusCode.BadRequest, Errors.AmbiguousApiVersion);
     }
 
@@ -100,6 +102,7 @@ public sealed class ProductionFailureMessageTests
     [InlineData("en-US", true)]
     public async Task Identity_and_application_failures_have_exact_resource_messages(string culture, bool v2)
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         var route = v2 ? "/api/v2/account" : Route;
         using var factory = new TestingApiFactory("Production", new Dictionary<string, string?>
         {
@@ -117,43 +120,43 @@ public sealed class ProductionFailureMessageTests
         }));
         await using var scope = host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        await db.Database.OpenConnectionAsync();
-        await db.Database.EnsureCreatedAsync();
+        await db.Database.OpenConnectionAsync(cancellationToken: cancellationToken);
+        await db.Database.EnsureCreatedAsync(cancellationToken: cancellationToken);
         var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRoleRecord>>();
         Assert.True((await roles.CreateAsync(new IdentityRoleRecord { Name = ConstantRoles.User })).Succeeded);
 
         using var client = CreateClient(host, culture);
-        using var created = await client.PostAsJsonAsync(route + "/Register", Registration(Input, Email));
+        using var created = await client.PostAsJsonAsync(route + "/Register", Registration(Input, Email), cancellationToken: cancellationToken);
         if (v2)
             await ApiV2ContractTests.ReadEnvelope(created, HttpStatusCode.OK);
         else
             Assert.Equal(HttpStatusCode.NoContent, created.StatusCode);
 
-        using var duplicateName = await client.PostAsJsonAsync(route + "/Register", Registration(Input, "other@example.test"));
+        using var duplicateName = await client.PostAsJsonAsync(route + "/Register", Registration(Input, "other@example.test"), cancellationToken: cancellationToken);
         await AssertErrors(duplicateName, HttpStatusCode.BadRequest, Errors.DuplicateUsername);
 
-        using var duplicateEmail = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", Email));
+        using var duplicateEmail = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", Email), cancellationToken: cancellationToken);
         await AssertErrors(duplicateEmail, HttpStatusCode.BadRequest, Errors.DuplicateEmail);
 
-        using var identityDuplicate = await client.PostAsJsonAsync(route + "/Register", Registration("identity-duplicate", "other@example.test"));
+        using var identityDuplicate = await client.PostAsJsonAsync(route + "/Register", Registration("identity-duplicate", "other@example.test"), cancellationToken: cancellationToken);
         await AssertErrors(identityDuplicate, HttpStatusCode.BadRequest, Errors.DuplicateUsername);
 
-        using var unknown = await client.PostAsJsonAsync(route + "/Register", Registration("identity-unknown", "other@example.test"));
+        using var unknown = await client.PostAsJsonAsync(route + "/Register", Registration("identity-unknown", "other@example.test"), cancellationToken: cancellationToken);
         await AssertErrors(unknown, HttpStatusCode.BadRequest, Errors.IdentityOperationFailed);
 
-        using var shortPassword = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", "other@example.test", "abc1"));
+        using var shortPassword = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", "other@example.test", "abc1"), cancellationToken: cancellationToken);
         await AssertErrors(shortPassword, HttpStatusCode.BadRequest,
             string.Format(Validations.MinLength, DataDictionary.Password, Domain.Aggregates.Identity.ValueObjects.Password.MinLength));
 
-        using var invalidGender = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", "other@example.test", gender: 789123));
+        using var invalidGender = await client.PostAsJsonAsync(route + "/Register", Registration("other-user", "other@example.test", gender: 789123), cancellationToken: cancellationToken);
         await AssertErrors(invalidGender, HttpStatusCode.BadRequest, string.Format(Validations.InvalidCode, DataDictionary.Gender));
 
         using HttpContent credentials = v2
             ? JsonContent.Create(new { userName = Input, password = Password })
             : new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
-        using var login = await client.PostAsync(route + "/Login", credentials);
+        using var login = await client.PostAsync(route + "/Login", credentials, cancellationToken: cancellationToken);
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
-        using var token = JsonDocument.Parse(await login.Content.ReadAsStringAsync());
+        using var token = JsonDocument.Parse(await login.Content.ReadAsStringAsync(cancellationToken: cancellationToken));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             (v2 ? token.RootElement.GetProperty("data") : token.RootElement).GetProperty("access_token").GetString());
 
@@ -161,13 +164,13 @@ public sealed class ProductionFailureMessageTests
         using var invalidNew = await client.PostAsJsonAsync(route + "/ChangePassword", new
         {
             currentPassword = Password, newPassword, confirmNewPassword = newPassword
-        });
+        }, cancellationToken: cancellationToken);
         await AssertErrors(invalidNew, HttpStatusCode.BadRequest, Errors.InvalidIdentityPassword);
 
         using var invalidCurrent = await client.PostAsJsonAsync(route + "/ChangePassword", new
         {
             currentPassword = Input, newPassword, confirmNewPassword = newPassword
-        });
+        }, cancellationToken: cancellationToken);
         await AssertErrors(invalidCurrent, HttpStatusCode.BadRequest, Errors.InvalidCurrentPassword);
     }
 
@@ -185,7 +188,7 @@ public sealed class ProductionFailureMessageTests
         using var client = CreateClient(host, culture);
         using var credentials = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
 
-        using var response = await client.PostAsync(Route + "/Login", credentials);
+        using var response = await client.PostAsync(Route + "/Login", credentials, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal((culture, culture), validator.Cultures);
         await AssertErrors(response, throws ? HttpStatusCode.InternalServerError : HttpStatusCode.BadRequest,
@@ -207,7 +210,7 @@ public sealed class ProductionFailureMessageTests
         using var client = CreateClient(host, culture);
         using var credentials = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
 
-        using var response = await client.PostAsync(Route + "/Login", credentials);
+        using var response = await client.PostAsync(Route + "/Login", credentials, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertErrors(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
     }
@@ -229,7 +232,7 @@ public sealed class ProductionFailureMessageTests
             ? JsonContent.Create(new { userName = Input, password = Password })
             : new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = Input, ["password"] = Password });
 
-        using var response = await client.PostAsync(v2 ? "/api/v2/account/login" : Route + "/Login", credentials);
+        using var response = await client.PostAsync(v2 ? "/api/v2/account/login" : Route + "/Login", credentials, cancellationToken: TestContext.Current.CancellationToken);
 
         await AssertErrors(response, HttpStatusCode.InternalServerError, Errors.UnexpectedError);
     }
