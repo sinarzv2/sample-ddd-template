@@ -14,4 +14,6 @@ public sealed class UserPasswordChangedEvent : IDomainEvent
     public FullName FullName { get; }
 
     public string? EmailAddress { get; }
+    public Guid EventId { get; } = Guid.NewGuid();
+    public DateTimeOffset OccurredAtUtc { get; } = DateTimeOffset.UtcNow;
 }

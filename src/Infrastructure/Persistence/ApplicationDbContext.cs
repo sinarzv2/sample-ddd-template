@@ -1,16 +1,22 @@
 using Common.Resources.Messages;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using System.Transactions;
 using IsolationLevel = System.Data.IsolationLevel;
 using Domain.Aggregates.Cities;
 using Domain.Aggregates.DiscountCoupons;
+using Domain.Aggregates.Identity.Events;
 using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence.Configuration.IdentityConfiguration;
+using Infrastructure.Persistence.Outbox;
 using Application.Abstractions;
 using Application.Abstractions.Persistence;
+using Application.Accounts.ChangePassword;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,6 +31,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
     private readonly IDomainEventPublisher _publisher;
     private readonly ILogger<ApplicationDbContext> _logger;
     private (IDbContextTransaction Transaction, List<IDomainEvent> Events)? _transactionEvents;
+    private ExceptionDispatchInfo? _outboxSaveFailureWithoutSavepoint;
 
     public ApplicationDbContext(DbContextOptions options, ICurrentUser currentUser, IDomainEventPublisher publisher,
         ILogger<ApplicationDbContext>? logger = null)
@@ -74,18 +81,48 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         var events = PrepareSave();
-        var rows = base.SaveChanges(acceptAllChangesOnSuccess);
+        var staged = new List<EntityEntry<OutboxMessage>>();
+        int rows;
+        try
+        {
+            StageOutbox(events, staged);
+            rows = base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+        catch (Exception exception)
+        {
+            PreventCommitAfterFailedOutboxSave(exception, staged.Count);
+            throw;
+        }
+        finally
+        {
+            DetachStagedMessages(staged);
+        }
         CompleteSaveAsync(rows, events).GetAwaiter().GetResult();
-        return rows;
+        return Math.Max(0, rows - staged.Count);
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
     {
         var events = PrepareSave();
-        var rows = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        var staged = new List<EntityEntry<OutboxMessage>>();
+        int rows;
+        try
+        {
+            StageOutbox(events, staged);
+            rows = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            PreventCommitAfterFailedOutboxSave(exception, staged.Count);
+            throw;
+        }
+        finally
+        {
+            DetachStagedMessages(staged);
+        }
         await CompleteSaveAsync(rows, events).ConfigureAwait(false);
-        return rows;
+        return Math.Max(0, rows - staged.Count);
     }
 
     // Operations may save more than once (for example through the Identity stores).
@@ -105,6 +142,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
                 result = await operation();
                 if (shouldCommit(result))
                 {
+                    _outboxSaveFailureWithoutSavepoint?.Throw();
                     await transaction.CommitAsync(cancellationToken);
                     committed = true;
                 }
@@ -112,6 +150,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
             finally
             {
                 _transactionEvents = null;
+                _outboxSaveFailureWithoutSavepoint = null;
                 if (!committed)
                 {
                     // A save inside this transaction may already have accepted its tracked changes.
@@ -125,19 +164,18 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
         return result;
     }
 
-    private (IAggregateRoot Root, IDomainEvent Event)[] PrepareSave()
+    private PendingEvent[] PrepareSave()
     {
         ChangeTracker.DetectChanges();
         var entries = ChangeTracker.Entries().ToArray();
-        var events = entries.Select(entry => entry.Entity switch
+        var events = entries.SelectMany(entry => entry.Entity switch
             {
-                IdentityUserRecord user when entry.State is EntityState.Added or EntityState.Modified =>
-                    user.DomainEventSource,
-                IAggregateRoot root => root,
-                _ => null
+                IdentityUserRecord { DomainEventSource: { } source } user
+                    when entry.State is EntityState.Added or EntityState.Modified =>
+                    source.DomainEvents.Select(domainEvent => new PendingEvent(source, domainEvent, user.Id)),
+                IAggregateRoot root => root.DomainEvents.Select(domainEvent => new PendingEvent(root, domainEvent, null)),
+                _ => []
             })
-            .OfType<IAggregateRoot>()
-            .SelectMany(root => root.DomainEvents.Select(domainEvent => (Root: root, Event: domainEvent)))
             .ToArray();
 
         if (events.Length > 0 &&
@@ -180,12 +218,52 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
         return events;
     }
 
-    private Task CompleteSaveAsync(int rows, (IAggregateRoot Root, IDomainEvent Event)[] events)
+    private void StageOutbox(PendingEvent[] events, List<EntityEntry<OutboxMessage>> staged)
+    {
+        foreach (var (_, domainEvent, userId) in events)
+        {
+            if (domainEvent is not UserPasswordChangedEvent changed || userId is not { } id)
+                continue;
+
+            var notification = new PasswordChangedV1(changed.EventId, new(id, changed.OccurredAtUtc));
+            staged.Add(Set<OutboxMessage>().Add(new OutboxMessage
+            {
+                Id = notification.EventId,
+                Type = PasswordChangedV1.MessageType,
+                SchemaVersion = PasswordChangedV1.SchemaVersion,
+                Payload = JsonSerializer.Serialize(notification.Payload),
+                CreatedAtUtc = changed.OccurredAtUtc,
+                NextAttemptAtUtc = changed.OccurredAtUtc
+            }));
+        }
+    }
+
+    private static void DetachStagedMessages(List<EntityEntry<OutboxMessage>> staged)
+    {
+        // A failed save can restage the original event. A successful save with
+        // acceptAllChangesOnSuccess=false leaves only the caller's changes unaccepted.
+        foreach (var entry in staged)
+            entry.State = EntityState.Detached;
+    }
+
+    private void PreventCommitAfterFailedOutboxSave(Exception exception, int stagedCount)
+    {
+        // Without a savepoint, a caller that catches the save error may leave part of its batch in the transaction.
+        if (stagedCount > 0 && _transactionEvents is { } pending &&
+            (!Database.AutoSavepointsEnabled || !pending.Transaction.SupportsSavepoints))
+        {
+            _outboxSaveFailureWithoutSavepoint ??= ExceptionDispatchInfo.Capture(exception);
+        }
+    }
+
+    private sealed record PendingEvent(IAggregateRoot Root, IDomainEvent Event, Guid? IdentityUserId);
+
+    private Task CompleteSaveAsync(int rows, PendingEvent[] events)
     {
         if (rows == 0 || events.Length == 0)
             return Task.CompletedTask;
 
-        foreach (var (root, domainEvent) in events)
+        foreach (var (root, domainEvent, _) in events)
             root.RemoveDomainEvent(domainEvent);
 
         if (_transactionEvents is { } pending)

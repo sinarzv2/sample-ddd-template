@@ -311,6 +311,14 @@ Already-issued access JWTs can still authenticate until their original expiratio
 
 Roll back the schema and application together. The down migration recreates the old columns with empty, expired refresh sessions and discards current digests. Users must sign in again, and the old application will resume storing plaintext refresh tokens. Pre-migration backups can still contain the original plaintext values.
 
+## Transactional outbox
+
+Apply `AddTransactionalOutbox` with `dotnet Api.dll --migrate` before starting API instances that use it. Give the runtime database identity insert permission on `OutboxMessages`. A successful password change commits the account update, refresh-session revocation and outbox row together. The commit is independent of a worker or broker.
+
+The application contract is `identity.password-changed`, schema version `1`. The event ID is the outbox primary key and stays the same when EF retries the same event. The JSON body contains `userId` and `occurredAtUtc`. The row starts due immediately and remains pending for a dispatcher. The existing local handler logs after commit. External delivery belongs to a dispatcher using the outbox row and its event ID for deduplication.
+
+An application rollback can leave the table in place and preserve queued messages. A build predating this migration stops enqueuing password-change notifications. The down migration drops the table and all queued or processed messages. Preserve any pending messages before a schema rollback if they still need delivery.
+
 ## API V2 and migration from V1
 
 Use `/api/v2/…` or add `?api-version=2` to `/api/account/…` and `/api/weatherforecast` to select V2. Requests to those routes without a version return HTTP 400. Existing clients can keep calling `/api/v1/…` for their current success formats. Swagger opens V2 by default and offers both versioned descriptions.

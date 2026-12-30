@@ -1,9 +1,11 @@
 using Application.Accounts.Register;
+using Application.Accounts.ChangePassword;
 using Application.Accounts.Refresh;
 using Application.Accounts.GetClaims;
 using System.Security.Claims;
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Application.Abstractions;
 using Infrastructure.Identity;
@@ -11,6 +13,7 @@ using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.ValueObjects;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Outbox;
 using Application.Abstractions.Messaging;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Identity;
@@ -28,6 +31,89 @@ public sealed class AccountPersistenceTests
     private const string UserName = "disposable-user";
     private const string Password = "Disposable_1";
     private const string LegacyMigration = "20230806110346_refreshToken";
+
+    [PersistenceSqlServerFact]
+    public Task Password_change_writes_one_outbox_message_on_a_clean_database() =>
+        WithDatabase(factory => VerifyPasswordChangeOutbox(factory, upgrade: false));
+
+    [PersistenceSqlServerFact]
+    public Task Password_change_writes_one_outbox_message_after_upgrading_an_existing_account() =>
+        WithDatabase(factory => VerifyPasswordChangeOutbox(factory, upgrade: true), "20261226170318_ProtectRefreshSessions");
+
+    private static async Task VerifyPasswordChangeOutbox(TestingApiFactory factory, bool upgrade)
+    {
+        const string newPassword = "Disposable_2";
+        Guid userId;
+        string? originalStamp;
+        await using (var setup = factory.Services.CreateAsyncScope())
+        {
+            var services = setup.ServiceProvider;
+            await CreateDefaultRole(services.GetRequiredService<RoleManager<IdentityRoleRecord>>());
+            Assert.True((await services.GetRequiredService<ICommandHandler<RegisterUserCommand>>().Handle(Registration())).IsSuccess);
+            var db = services.GetRequiredService<ApplicationDbContext>();
+            var account = await db.Users.AsNoTracking().SingleAsync();
+            userId = account.Id;
+            originalStamp = account.SecurityStamp;
+            if (upgrade)
+                await db.Database.MigrateAsync();
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        }
+
+        using var client = CreateClient(factory);
+        using var credentials = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["UserName"] = UserName,
+            ["Password"] = Password
+        });
+        using var login = await client.PostAsync("/api/v1/Account/Login", credentials);
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        using var tokens = await JsonDocument.ParseAsync(await login.Content.ReadAsStreamAsync());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            tokens.RootElement.GetProperty("access_token").GetString());
+
+        Task<HttpResponseMessage> ChangePassword(string currentPassword) => client.PostAsJsonAsync(
+            "/api/v1/Account/ChangePassword", new ChangePasswordCommand
+            {
+                CurrentPassword = currentPassword, NewPassword = newPassword, ConfirmNewPassword = newPassword
+            });
+
+        await using var verification = factory.Services.CreateAsyncScope();
+        var reader = verification.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        using var rejected = await ChangePassword("Incorrect_3");
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.True(originalStamp == await reader.Users.Select(user => user.SecurityStamp).SingleAsync());
+        Assert.Empty(await reader.Set<OutboxMessage>().ToListAsync());
+
+        var beforeChange = DateTimeOffset.UtcNow;
+        using var changed = await ChangePassword(Password);
+        Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        using var replay = await ChangePassword(Password);
+        Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+
+        var saved = await reader.Users.AsNoTracking().SingleAsync();
+        var manager = verification.ServiceProvider.GetRequiredService<UserManager<IdentityUserRecord>>();
+        Assert.True(originalStamp != saved.SecurityStamp);
+        Assert.True(await manager.CheckPasswordAsync(saved, newPassword));
+        Assert.Null(saved.RefreshTokenDigest);
+
+        var message = await reader.Set<OutboxMessage>().SingleAsync();
+        Assert.NotEqual(Guid.Empty, message.Id);
+        Assert.Equal(PasswordChangedV1.MessageType, message.Type);
+        Assert.Equal(PasswordChangedV1.SchemaVersion, message.SchemaVersion);
+        Assert.Equal(0, message.AttemptCount);
+        Assert.Null(message.LeaseOwner);
+        Assert.Null(message.LeaseExpiresAtUtc);
+        Assert.Null(message.LastFailureCode);
+        Assert.Null(message.ProcessedAtUtc);
+        Assert.Equal(message.CreatedAtUtc, message.NextAttemptAtUtc);
+        using var payload = JsonDocument.Parse(message.Payload);
+        Assert.Equal(new[] { "occurredAtUtc", "userId" }, payload.RootElement.EnumerateObject().Select(p => p.Name).Order());
+        Assert.Equal(userId, payload.RootElement.GetProperty("userId").GetGuid());
+        var occurredAt = payload.RootElement.GetProperty("occurredAtUtc").GetDateTimeOffset();
+        Assert.Equal(TimeSpan.Zero, occurredAt.Offset);
+        Assert.Equal(occurredAt, message.CreatedAtUtc);
+        Assert.InRange(occurredAt, beforeChange, DateTimeOffset.UtcNow);
+    }
 
     [PersistenceSqlServerFact]
     public Task Login_and_refresh_rotate_the_session_on_a_fresh_database() => WithDatabase(async factory =>

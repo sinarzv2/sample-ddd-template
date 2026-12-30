@@ -6,6 +6,7 @@ using Domain.SeedWork;
 using Infrastructure.Core;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Persistence;
+using Infrastructure.Persistence.Outbox;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -19,6 +20,8 @@ namespace Api.IntegrationTests;
 
 public sealed class ApplicationDbContextPersistenceTests
 {
+    private const string OutboxMigration = "20261230194034_AddTransactionalOutbox";
+
     [Fact]
     public void SqlServerModel_AuditsMappedEntitiesAndMatchesMigrationSnapshot()
     {
@@ -37,17 +40,17 @@ public sealed class ApplicationDbContextPersistenceTests
 
         Assert.Equal(new[]
         {
-            "20230806105228_init", "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions"
+            "20230806105228_init", "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions", OutboxMigration
         }, db.Database.GetMigrations());
 
         var migrations = db.GetService<IMigrationsAssembly>();
         var snapshot = migrations.ModelSnapshot!;
-        var previous = migrations.CreateMigration(migrations.Migrations["20261226170318_ProtectRefreshSessions"],
+        var latest = migrations.CreateMigration(migrations.Migrations[OutboxMigration],
             db.Database.ProviderName!);
         var initializer = db.GetService<IModelRuntimeInitializer>();
         var current = db.GetService<IDesignTimeModel>().Model;
         var differ = db.GetService<IMigrationsModelDiffer>();
-        foreach (var model in new[] { snapshot.Model, previous.TargetModel })
+        foreach (var model in new[] { snapshot.Model, latest.TargetModel })
         {
             var baseline = initializer.Initialize(model, designTime: true);
             Assert.Empty(differ.GetDifferences(baseline.GetRelationalModel(), current.GetRelationalModel()));
@@ -120,6 +123,7 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.Same(notification, Assert.Single(view));
         await using var reader = CreateContext(options);
         Assert.Empty(await reader.Users.ToListAsync());
+        Assert.Empty(await reader.Set<OutboxMessage>().ToListAsync());
 
         record.UserName = "valid-user";
         Assert.True(await db.SaveChangesAsync() > 0);
@@ -127,6 +131,9 @@ public sealed class ApplicationDbContextPersistenceTests
         publisher.Verify(p => p.PublishAsync(notification, CancellationToken.None), Times.Once);
         Assert.Empty(view);
         Assert.Single(await reader.Users.ToListAsync());
+        var message = await reader.Set<OutboxMessage>().SingleAsync();
+        Assert.Equal(notification.EventId, message.Id);
+        Assert.Equal(notification.OccurredAtUtc, message.CreatedAtUtc);
     });
 
     [PersistenceSqlServerFact]
@@ -175,6 +182,11 @@ public sealed class ApplicationDbContextPersistenceTests
             return false;
         }, commit => commit, CancellationToken.None);
         Assert.Empty(rolledBackView);
+        await using (var reader = CreateContext(options))
+        {
+            Assert.Empty(await reader.Users.ToListAsync());
+            Assert.Empty(await reader.Set<OutboxMessage>().ToListAsync());
+        }
 
         var committed = NewUser();
         var committedView = committed.DomainEvents;
@@ -190,9 +202,12 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.True(await db.ExecuteInTransactionAsync(async () =>
         {
             db.Users.Add(record);
-            await db.SaveChangesAsync();
+            Assert.Equal(1, db.SaveChanges(acceptAllChangesOnSuccess: false));
+            Assert.Equal(EntityState.Added, db.Entry(record).State);
+            db.ChangeTracker.AcceptAllChanges();
             record.UserName = "updated-user";
             await db.SaveChangesAsync();
+            Assert.Equal(published.EventId, await db.Set<OutboxMessage>().Select(row => row.Id).SingleAsync());
             publisher.Verify(p => p.PublishAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()), Times.Never);
             return true;
         }, commit => commit, CancellationToken.None));
@@ -204,6 +219,58 @@ public sealed class ApplicationDbContextPersistenceTests
         publisher.Verify(p => p.PublishAsync(discarded, CancellationToken.None), Times.Never);
         await using var check = CreateContext(options);
         Assert.Equal(record.Id, (await check.Users.SingleAsync()).Id);
+        Assert.Equal(published.EventId, await check.Set<OutboxMessage>().Select(row => row.Id).SingleAsync());
+    });
+
+    [PersistenceSqlServerFact]
+    public Task FailedOutboxInsertPreventsBusinessCommitAndCanBeRetriedAfterMigration() => WithDatabase(async options =>
+    {
+        await using var db = CreateContext(options);
+        var record = NewRecord(NewUser());
+        record.SecurityStamp = "before";
+        db.Users.Add(record);
+        await db.SaveChangesAsync();
+
+        // Run against the previous schema to make SQL Server reject the required outbox insert.
+        await db.GetService<IMigrator>().MigrateAsync("20261226170318_ProtectRefreshSessions");
+        record.DomainEventSource = record.ToDomain();
+        var notification = record.DomainEventSource.RaisePasswordChangedEvent();
+        record.SecurityStamp = "after";
+
+        var exception = Assert.Throws<DbUpdateException>(() => db.SaveChanges());
+        Assert.Equal(208, Assert.IsType<SqlException>(exception.InnerException).Number);
+        await using var reader = CreateContext(options);
+        Assert.Equal("before", await reader.Users.Select(user => user.SecurityStamp).SingleAsync());
+
+        await reader.Database.MigrateAsync();
+        Assert.Empty(await reader.Set<OutboxMessage>().ToListAsync());
+        Assert.Equal(1, await db.SaveChangesAsync(acceptAllChangesOnSuccess: false));
+        db.ChangeTracker.AcceptAllChanges();
+        Assert.Equal(0, await db.SaveChangesAsync());
+        Assert.Equal("after", await reader.Users.Select(user => user.SecurityStamp).SingleAsync());
+        Assert.Equal(notification.EventId, await reader.Set<OutboxMessage>().Select(row => row.Id).SingleAsync());
+    });
+
+    [PersistenceSqlServerFact]
+    public Task FailedOutboxSaveWithoutSavepointsPreventsCommitEvenIfCaught() => WithDatabase(async options =>
+    {
+        await using var db = CreateContext(options);
+        db.Database.AutoSavepointsEnabled = false;
+        var user = NewUser();
+        user.RaisePasswordChangedEvent();
+        var record = NewRecord(user);
+        record.UserName = new string('x', 21);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.ExecuteInTransactionAsync(async () =>
+        {
+            db.Users.Add(record);
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            return true;
+        }, commit => commit, CancellationToken.None));
+
+        await using var reader = CreateContext(options);
+        Assert.Empty(await reader.Users.ToListAsync());
+        Assert.Empty(await reader.Set<OutboxMessage>().ToListAsync());
     });
 
     private static ApplicationDbContext CreateContext(DbContextOptions options, IDomainEventPublisher? publisher = null,
