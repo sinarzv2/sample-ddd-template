@@ -158,12 +158,32 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
     [PermissionClusterFact]
     public async Task Cluster_bucket_invalidation_rejects_stale_loads_and_exposes_partial_failure()
     {
-        using var admin = await ConnectToCluster();
+        var marker = Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_MARKER");
+        var adminPassword = Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_ADMIN_PASSWORD");
+        var faultPassword = Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_FAULT_PASSWORD");
+        var endpoints = new[] { "127.0.0.1:17379", "127.0.0.1:17380", "127.0.0.1:17381" };
+        var cluster = Environment.GetEnvironmentVariable(PermissionClusterFactAttribute.RedisVariable);
+        if (!Guid.TryParseExact(marker, "N", out _) || string.IsNullOrWhiteSpace(adminPassword) ||
+            string.IsNullOrWhiteSpace(faultPassword) || cluster != string.Join(',', endpoints))
+            throw new InvalidOperationException("The Redis fault scenario requires the isolated runner.");
+
+        var faultUser = $"fault_{marker}";
+        var adminOptions = ConfigurationOptions.Parse(cluster);
+        adminOptions.User = $"admin_{marker}";
+        adminOptions.Password = adminPassword;
+        using var admin = await ConnectToCluster(adminOptions);
+        Assert.True(admin.GetEndPoints().Select(endpoint => endpoint.ToString()).ToHashSet().SetEquals(endpoints),
+            "The Redis fault scenario requires the runner's exact primary endpoints.");
         var servers = Primaries(admin);
+        await Task.WhenAll(servers.Select(server => VerifyOwnership(server, marker!)));
+        var defaultRules = await ReadDefaultRules(servers);
+        var faultOptions = ConfigurationOptions.Parse(cluster);
+        faultOptions.User = faultUser;
+        faultOptions.Password = faultPassword;
         var before = await ReadCounters(servers);
         var log = new CacheLog();
         var ttl = TimeSpan.FromSeconds(8);
-        await using var layout = new Layout(BucketCount, "Fault", ttl, log);
+        await using var layout = new Layout(BucketCount, "Fault", ttl, log, faultOptions);
         var users = SyntheticUsers(1024).DistinctBy(user => Bucket(user, BucketCount)).ToArray();
         Assert.Equal(BucketCount, users.Length);
         var grant = true;
@@ -227,19 +247,30 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
         var affected = users.Where(user => Equals(failed.EndPoint,
             db.IdentifyEndpoint(layout.Keys[Bucket(user, BucketCount)].SharedGeneration))).ToHashSet();
         Assert.InRange(affected.Count, 2, BucketCount - 1);
-        await failed.ExecuteAsync("ACL", "SETUSER", "default", "-del", "-unlink");
-        try
+        await Assert.ThrowsAsync<InjectedFaultException>(async () =>
         {
-            grant = false;
-            await layout.InvalidateAll();
-            Assert.Equal(affected.Count, log.Events.Count);
-            Assert.All(log.Events, level => Assert.Equal(LogLevel.Error, level));
-            await Task.WhenAll(users.Select(user => Check(user, affected.Contains(user))));
-        }
-        finally
-        {
-            await failed.ExecuteAsync("ACL", "SETUSER", "default", "+del", "+unlink");
-        }
+            await VerifyOwnership(failed, marker!);
+            try
+            {
+                await failed.ExecuteAsync("ACL", "SETUSER", faultUser, "-del", "-unlink");
+                grant = false;
+                await layout.InvalidateAll();
+                Assert.Equal(affected.Count, log.Events.Count);
+                Assert.All(log.Events, level => Assert.Equal(LogLevel.Error, level));
+                await Task.WhenAll(users.Select(user => Check(user, affected.Contains(user))));
+                Assert.True(Enumerable.SequenceEqual(defaultRules, await ReadDefaultRules(servers)),
+                    "Default ACL rules changed during the fault.");
+                throw new InjectedFaultException();
+            }
+            finally
+            {
+                await VerifyOwnership(failed, marker!);
+                await failed.ExecuteAsync("ACL", "SETUSER", faultUser, "+del", "+unlink");
+                Assert.True(Enumerable.SequenceEqual(defaultRules, await ReadDefaultRules(servers)),
+                    "Default ACL rules changed after the injected fault exception.");
+            }
+        });
+        output.WriteLine("Verified identical default ACL rules on all three primaries before, during, and after the injected exception.");
 
         // Restoring write access alone leaves the missed generations in place.
         await Task.WhenAll(affected.Select(user => Check(user, true)));
@@ -256,9 +287,25 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
             $"one failed bucket refreshed after retry and the remaining {affected.Count - 1} by TTL.");
     }
 
-    private static async Task<ConnectionMultiplexer> ConnectToCluster()
+    private sealed class InjectedFaultException : Exception;
+
+    private static async Task VerifyOwnership(IServer server, string marker)
     {
-        var options = RedisOptions;
+        // CONFIG is local to the addressed Redis process and does not follow slot redirects.
+        var config = (RedisResult[]?)await server.ExecuteAsync("CONFIG", "GET", "cluster-announce-human-nodename");
+        Assert.True(config is { Length: 2 } && (string?)config[1] == marker,
+            "The Redis fault scenario refused an endpoint whose ownership could not be verified.");
+    }
+
+    private static Task<string[]> ReadDefaultRules(IServer[] servers) => Task.WhenAll(servers.Select(async server =>
+    {
+        var rules = (RedisResult[])(await server.ExecuteAsync("ACL", "LIST"))!;
+        return rules.Select(rule => (string)rule!).Single(rule => rule.StartsWith("user default ", StringComparison.Ordinal));
+    }));
+
+    private static async Task<ConnectionMultiplexer> ConnectToCluster(ConfigurationOptions? options = null)
+    {
+        options ??= RedisOptions;
         options.AllowAdmin = true;
         var connection = await ConnectionMultiplexer.ConnectAsync(options);
         try
@@ -337,13 +384,13 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
         private readonly RedisPermissionCache[] _caches;
         public PermissionCacheKeys[] Keys { get; }
 
-        public Layout(int count, string environment, TimeSpan ttl, CacheLog log)
+        public Layout(int count, string environment, TimeSpan ttl, CacheLog log, ConfigurationOptions? options = null)
         {
             const string instance = "Step17A_";
             var apps = Enumerable.Range(0, count)
                 .Select(index => count == 1 ? "Api" : BucketApplication("Api", index)).ToArray();
             Keys = apps.Select(app => new PermissionCacheKeys(instance, app, environment)).ToArray();
-            _caches = apps.Select(app => new RedisPermissionCache(RedisOptions, instance, app, environment, ttl, log)).ToArray();
+            _caches = apps.Select(app => new RedisPermissionCache(options ?? RedisOptions, instance, app, environment, ttl, log)).ToArray();
         }
 
         public RedisPermissionCache For(Guid user) => _caches[Bucket(user, _caches.Length)];
