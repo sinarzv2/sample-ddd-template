@@ -1,0 +1,117 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'outbox_backlog{job="otel-collector",exported_instance="worker-1"}'
+        values: '10+3x20'
+      - series: 'outbox_backlog{job="otel-collector",exported_instance="worker-2"}'
+        values: '10+3x20'
+      - series: 'outbox_backlog{job="otel-collector",exported_instance="stale-worker"}'
+        values: '900x20'
+      - series: 'outbox_backlog_sample_time_seconds{job="otel-collector",exported_instance="worker-1"}'
+        values: '0+60x20'
+      - series: 'outbox_backlog_sample_time_seconds{job="otel-collector",exported_instance="worker-2"}'
+        values: '0+60x20'
+      - series: 'outbox_backlog_sample_time_seconds{job="otel-collector",exported_instance="stale-worker"}'
+        values: '0x20'
+      - series: 'outbox_oldest_pending_age_seconds{job="otel-collector",exported_instance="worker-1"}'
+        values: '0+30x20'
+      - series: 'outbox_oldest_pending_age_seconds{job="otel-collector",exported_instance="stale-worker"}'
+        values: '900x20'
+    promql_expr_test:
+      - expr: sample_template:outbox_backlog:max
+        eval_time: 16m
+        exp_samples:
+          - labels: sample_template:outbox_backlog:max
+            value: 58
+    alert_rule_test:
+      - alertname: OutboxOldestPending
+        eval_time: 12m
+        exp_alerts: []
+      - alertname: OutboxOldestPending
+        eval_time: 13m
+        exp_alerts:
+          - exp_annotations:
+              summary: The oldest pending outbox message is over five minutes old.
+      - alertname: OutboxBacklogGrowing
+        eval_time: 11m
+        exp_alerts: []
+      - alertname: OutboxBacklogGrowing
+        eval_time: 16m
+        exp_alerts:
+          - exp_annotations:
+              summary: The outbox backlog has grown by over 20 messages in ten minutes.
+
+  - interval: 1m
+    input_series:
+      - series: 'outbox_backlog{job="otel-collector",exported_instance="worker-1"}'
+        values: '100+1x20'
+      - series: 'outbox_backlog{job="otel-collector",exported_instance="worker-2"}'
+        values: '100+1x20'
+      - series: 'outbox_backlog_sample_time_seconds{job="otel-collector",exported_instance="worker-1"}'
+        values: '0+60x20'
+      - series: 'outbox_backlog_sample_time_seconds{job="otel-collector",exported_instance="worker-2"}'
+        values: '0+60x20'
+      - series: 'outbox_dead_letters_total{job="otel-collector",exported_instance="worker-1"}'
+        values: '0 0 1 1 0 0x16'
+      - series: 'outbox_lost_leases_total{job="otel-collector",exported_instance="worker-1"}'
+        values: '0 0 1 1x18'
+      - series: 'permission_cache_invalidation_failures_total{job="otel-collector",scope="users"}'
+        values: '5 5 6 6x18'
+      - series: 'permission_cache_invalidation_failures_total{job="otel-collector",scope="all"}'
+        values: '2x20'
+      - series: 'permission_cache_sql_fallbacks_total{job="otel-collector",exported_instance="worker-1"}'
+        values: '0+8x20'
+      - series: 'permission_cache_sql_fallbacks_total{job="otel-collector",exported_instance="worker-2"}'
+        values: '0 0 0 0+8x17'
+      - series: 'up{job="otel-collector",instance="otel-collector:8889"}'
+        values: '1 1 0 0 1x16'
+    alert_rule_test:
+      - alertname: OutboxBacklogGrowing
+        eval_time: 16m
+        exp_alerts: []
+      - alertname: OutboxDeadLetters
+        eval_time: 5m
+        exp_alerts:
+          - exp_annotations:
+              summary: Outbox messages were dead-lettered in the last ten minutes.
+      - alertname: OutboxDeadLetters
+        eval_time: 16m
+        exp_alerts: []
+      - alertname: OutboxLostLeases
+        eval_time: 2m
+        exp_alerts:
+          - exp_annotations:
+              summary: An outbox worker lost ownership before renewal or completion.
+      - alertname: OutboxLostLeases
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: PermissionInvalidationFailed
+        eval_time: 2m
+        exp_alerts:
+          - exp_annotations:
+              summary: Redis permission invalidation failed in the last ten minutes.
+      - alertname: PermissionInvalidationFailed
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: PermissionSqlFallbackRateHigh
+        eval_time: 8m
+        exp_alerts: []
+      - alertname: PermissionSqlFallbackRateHigh
+        eval_time: 14m
+        exp_alerts:
+          - exp_annotations:
+              summary: Permission-cache fallback exceeded 12 SQL reads per minute.
+      - alertname: CollectorScrapeDown
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels:
+              job: otel-collector
+              instance: otel-collector:8889
+            exp_annotations:
+              summary: Prometheus cannot scrape the local OTLP Collector.
+      - alertname: CollectorScrapeDown
+        eval_time: 4m
+        exp_alerts: []

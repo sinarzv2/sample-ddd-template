@@ -13,6 +13,9 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
     private static readonly Meter Meter = new(MeterName);
     private static readonly Gauge<long> Backlog = Meter.CreateGauge<long>("outbox.backlog");
     private static readonly Gauge<double> OldestPendingAge = Meter.CreateGauge<double>("outbox.oldest_pending.age", "s");
+    private static readonly Gauge<long> BacklogSampleTime = Meter.CreateGauge<long>("outbox.backlog.sample_time", "s");
+    private static readonly Counter<long> LostLeases = Meter.CreateCounter<long>("outbox.lost_leases");
+    internal static readonly Counter<long> DeadLetters = Meter.CreateCounter<long>("outbox.dead_letters");
     private static readonly Histogram<double> DeliveryDuration = Meter.CreateHistogram<double>("outbox.delivery.duration", "ms");
     private static readonly Histogram<double> DeliveryAge = Meter.CreateHistogram<double>("outbox.delivery.age", "s");
     private static readonly Counter<long> Failures = Meter.CreateCounter<long>("outbox.delivery.failures");
@@ -21,6 +24,8 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        LostLeases.Add(0);
+        DeadLetters.Add(0);
         var nextPrune = clock.GetUtcNow();
         var nextSample = nextPrune;
         while (!stoppingToken.IsCancellationRequested)
@@ -32,9 +37,11 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
                     nextSample = clock.GetUtcNow() + policy.BacklogSampleInterval;
                     await using var scope = scopes.CreateAsyncScope();
                     var backlog = await scope.ServiceProvider.GetRequiredService<IOutboxStore>().ReadBacklogAsync(stoppingToken);
+                    var sampledAt = clock.GetUtcNow();
                     Backlog.Record(backlog.Count);
                     OldestPendingAge.Record(backlog.OldestCreatedAtUtc is { } oldest
-                        ? Math.Max(0, (clock.GetUtcNow() - oldest).TotalSeconds) : 0);
+                        ? Math.Max(0, (sampledAt - oldest).TotalSeconds) : 0);
+                    BacklogSampleTime.Record(sampledAt.ToUnixTimeSeconds());
                 }
 
                 if (clock.GetUtcNow() >= nextPrune)
@@ -78,7 +85,10 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
         await using var stateScope = scopes.CreateAsyncScope();
         var store = stateScope.ServiceProvider.GetRequiredService<IOutboxStore>();
         if (!await store.RenewAsync(message.Id, owner, stoppingToken))
+        {
+            LostLeases.Add(1);
             return;
+        }
 
         stoppingToken.ThrowIfCancellationRequested();
         if (message.AttemptCount > 0)
@@ -100,13 +110,16 @@ internal sealed class OutboxDispatcher(IServiceScopeFactory scopes, TimeProvider
 
         // Leave an ambiguous or interrupted delivery leased until expiry.
         stoppingToken.ThrowIfCancellationRequested();
-        if (await store.CompleteAsync(message, owner, failure, stoppingToken))
+        if (!await store.CompleteAsync(message, owner, failure, stoppingToken))
         {
-            if (failure is { } code)
-                logger.LogWarning("{Diagnostic} {MessageId} {FailureCode}", Diagnostics.OutboxDeliveryFailed, message.Id, code);
-            else
-                DeliveryAge.Record(Math.Max(0, (clock.GetUtcNow() - message.CreatedAtUtc).TotalSeconds));
+            LostLeases.Add(1);
+            return;
         }
+
+        if (failure is { } code)
+            logger.LogWarning("{Diagnostic} {MessageId} {FailureCode}", Diagnostics.OutboxDeliveryFailed, message.Id, code);
+        else
+            DeliveryAge.Record(Math.Max(0, (clock.GetUtcNow() - message.CreatedAtUtc).TotalSeconds));
     }
 
     private async Task<OutboxFailureCode?> DeliverAsync(IOutboxHandler handler, OutboxMessage message,

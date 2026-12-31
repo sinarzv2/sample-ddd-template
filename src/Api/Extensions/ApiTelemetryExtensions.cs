@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Application.Accounts.GetClaims;
 using Common.Resources.Messages;
 using Infrastructure.Observability;
 using Microsoft.Extensions.Options;
@@ -46,7 +47,8 @@ internal static class ApiTelemetryExtensions
             .WithMetrics(metrics =>
             {
                 metrics.SetResourceBuilder(CreateResource(instanceId))
-                    .AddMeter(AspNetMeter, HttpClientSource, DataActivities.PermissionCacheMeterName, DataActivities.OutboxMeterName)
+                    .AddMeter(AspNetMeter, HttpClientSource, DataActivities.PermissionCacheMeterName,
+                        RequestPermissionLookup.MeterName, DataActivities.OutboxMeterName)
                     .SetExemplarFilter(ExemplarFilterType.AlwaysOff)
                     .AddView(instrument => (instrument.Meter.Name, instrument.Name) switch
                     {

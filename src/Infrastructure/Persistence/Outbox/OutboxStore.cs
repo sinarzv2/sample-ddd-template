@@ -69,7 +69,7 @@ internal sealed class OutboxStore(ApplicationDbContext db, TimeProvider clock, O
         DateTimeOffset? deadLettered = failure is OutboxFailureCode.UnknownContract or OutboxFailureCode.InvalidPayload
             or OutboxFailureCode.Rejected || (failure is not null && attempt >= policy.MaxAttempts) ? now : null;
         var next = failure is not null && deadLettered is null ? now + policy.RetryDelay(attempt) : message.NextAttemptAtUtc;
-        return await Owned(message.Id, owner, now).ExecuteUpdateAsync(update => update
+        var completed = await Owned(message.Id, owner, now).ExecuteUpdateAsync(update => update
             .SetProperty(row => row.LeaseOwner, (Guid?)null)
             .SetProperty(row => row.LeaseExpiresAtUtc, (DateTimeOffset?)null)
             .SetProperty(row => row.AttemptCount, attempt)
@@ -77,6 +77,9 @@ internal sealed class OutboxStore(ApplicationDbContext db, TimeProvider clock, O
             .SetProperty(row => row.NextAttemptAtUtc, next)
             .SetProperty(row => row.ProcessedAtUtc, processed)
             .SetProperty(row => row.DeadLetteredAtUtc, deadLettered), cancellationToken) == 1;
+        if (completed && deadLettered is not null)
+            OutboxDispatcher.DeadLetters.Add(1);
+        return completed;
     }
 
     public Task<int> PruneAsync(CancellationToken cancellationToken)

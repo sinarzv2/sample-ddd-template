@@ -300,6 +300,42 @@ The test output prints EF permission SQL and other EF SQL separately, hit rate a
 
 Set `Telemetry__Enabled=true` to collect API metrics and traces. Set `Telemetry__OtlpEndpoint` explicitly to export them over OTLP HTTP/protobuf. [Step 17G3 configuration and data policy](docs/step-17g3-opentelemetry.md)
 
+### Optional local Prometheus (17G4)
+
+On Windows with Docker Desktop in Linux-container mode, create the Prometheus data directory and start the two observability services. Use the existing Compose `.env` setup for interpolation. If you set `SAMPLE_DATA_ROOT`, create its `prometheus` subdirectory instead. The container user needs write access to that directory.
+
+```powershell
+New-Item -ItemType Directory -Force D:/Docker/SampleTemplate/prometheus
+docker compose --profile observability up -d --wait otel-collector prometheus
+$env:Telemetry__Enabled = 'true'
+$env:Telemetry__OtlpEndpoint = 'http://127.0.0.1:4318'
+# Start the Windows API from this session with your normal SQL and JWT settings.
+```
+
+Use the configured `OTLP_HTTP_PORT` in the API endpoint if you override the default. The API posts metrics and traces to the same loopback listener. The Collector serves metrics on port 8889 inside the observability network and discards traces locally. Trace forwarding is reserved for 17G4A. Prometheus stores metrics under the data directory with 15-day and 2 GiB retention limits. The size limit applies to persisted blocks, so allow additional disk for the WAL and head data.
+
+Open [Prometheus](http://127.0.0.1:9090), check [Targets](http://127.0.0.1:9090/targets) and review [Alerts](http://127.0.0.1:9090/alerts). Substitute `PROMETHEUS_PORT` if customized. `/-/ready` checks Prometheus readiness and `up{job="otel-collector"}` checks the scrape. API series appear after it handles traffic and exports a batch. Enable the outbox dispatcher and permission cache separately to see their metrics. Alerts are evaluated and displayed locally.
+
+| Query | Interpretation |
+| --- | --- |
+| `sum(rate(http_server_request_duration_seconds_count{job="otel-collector"}[5m]))` | API requests per second |
+| `sample_template:outbox_backlog:max` | Shared database backlog, using the maximum fresh worker sample |
+| `sample_template:outbox_oldest_pending_age_seconds:max` | Oldest pending age in seconds |
+| `delta(sample_template:outbox_backlog:max[10m])` | Estimated growth of the shared backlog over ten minutes |
+| `sum(increase(outbox_dead_letters_total{job="otel-collector"}[10m]))` | New dead-letter transitions in ten minutes |
+| `sum(increase(outbox_lost_leases_total{job="otel-collector"}[10m]))` | Outbox renewal or completion attempts rejected by the ownership check |
+| `sum by (scope) (increase(permission_cache_invalidation_failures_total{job="otel-collector"}[10m]))` | Failed Redis invalidation attempts by scope |
+| `60 * sum(rate(permission_cache_sql_fallbacks_total{job="otel-collector"}[5m]))` | Direct SQL fallback attempts per minute after a cacheable lookup, excluding normal refills and intentional cache bypass |
+
+Use this profile for API workers sharing one outbox database. The backlog rules ignore worker samples aged two minutes or more. A missing backlog series can indicate that the dispatcher is disabled or SQL sampling stopped. Counter rates and increases are estimates and need a baseline sample. An event recorded before the first scrape of its counter series can be missed. Review and tune the local thresholds in [alerts.yml](observability/alerts.yml) for your workload.
+
+```powershell
+docker compose --profile observability exec prometheus promtool check config /etc/prometheus/prometheus.yml
+docker compose --profile observability exec prometheus promtool test rules /etc/prometheus/alerts.test.yml
+```
+
+For console-only operation, leave telemetry and Elasticsearch disabled and start the API normally. To stop the observability profile, clear the API's OTLP endpoint, restart the API and run `docker compose --profile observability stop prometheus otel-collector`.
+
 ## Cutover and rollback
 
 1. Treat previously committed JWT keys, logging credentials and default admin passwords as exposed. Generate fresh independent JWT keys, revoke and replace the old logging credentials, and rotate any reused credentials, including SQL Server or Redis credentials if exposed. Update the secret store and remove obsolete deployment overrides.

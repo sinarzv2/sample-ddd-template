@@ -71,6 +71,8 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         _minRetryDelayMs = minRetryDelayMs;
         _maxRetryDelayMs = maxRetryDelayMs;
         _logger = logger;
+        InvalidationFailures.Add(0, new KeyValuePair<string, object?>("scope", "all"));
+        InvalidationFailures.Add(0, new KeyValuePair<string, object?>("scope", "users"));
     }
 
     public async Task<PermissionSnapshot?> GetAsync(Guid userId, string claimType,

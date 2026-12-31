@@ -1,0 +1,51 @@
+groups:
+  - name: sample-template
+    rules:
+      # Each worker samples the same SQL database. Match freshness to each worker before merging.
+      - record: sample_template:outbox_backlog:max
+        expr: |
+          max(outbox_backlog{job="otel-collector"} and
+              (time() - outbox_backlog_sample_time_seconds{job="otel-collector"} < 120))
+      - record: sample_template:outbox_oldest_pending_age_seconds:max
+        expr: |
+          max(outbox_oldest_pending_age_seconds{job="otel-collector"} and
+              (time() - outbox_backlog_sample_time_seconds{job="otel-collector"} < 120))
+
+      - alert: CollectorScrapeDown
+        expr: up{job="otel-collector"} == 0 or absent(up{job="otel-collector"})
+        for: 1m
+        annotations:
+          summary: Prometheus cannot scrape the local OTLP Collector.
+
+      - alert: OutboxOldestPending
+        expr: sample_template:outbox_oldest_pending_age_seconds:max > 300
+        for: 2m
+        annotations:
+          summary: The oldest pending outbox message is over five minutes old.
+
+      - alert: OutboxBacklogGrowing
+        expr: delta(sample_template:outbox_backlog:max[10m]) > 20
+        for: 5m
+        annotations:
+          summary: The outbox backlog has grown by over 20 messages in ten minutes.
+
+      - alert: OutboxDeadLetters
+        expr: sum(increase(outbox_dead_letters_total{job="otel-collector"}[10m])) > 0
+        annotations:
+          summary: Outbox messages were dead-lettered in the last ten minutes.
+
+      - alert: OutboxLostLeases
+        expr: sum(increase(outbox_lost_leases_total{job="otel-collector"}[10m])) > 0
+        annotations:
+          summary: An outbox worker lost ownership before renewal or completion.
+
+      - alert: PermissionInvalidationFailed
+        expr: sum(increase(permission_cache_invalidation_failures_total{job="otel-collector"}[10m])) > 0
+        annotations:
+          summary: Redis permission invalidation failed in the last ten minutes.
+
+      - alert: PermissionSqlFallbackRateHigh
+        expr: sum(rate(permission_cache_sql_fallbacks_total{job="otel-collector"}[5m])) > 0.2
+        for: 5m
+        annotations:
+          summary: Permission-cache fallback exceeded 12 SQL reads per minute.

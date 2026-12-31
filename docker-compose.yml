@@ -26,6 +26,40 @@ services:
       start_period: 45s
     stop_grace_period: 30s
 
+  otel-collector:
+    image: otel/opentelemetry-collector:0.167.0
+    profiles: [observability]
+    command: ["--config=/etc/otelcol/collector.yml"]
+    ports:
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
+    volumes:
+      - ./observability/collector.yml:/etc/otelcol/collector.yml:ro
+    networks: [observability]
+
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    profiles: [observability]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./observability:/etc/prometheus:ro
+      - type: bind
+        source: "${SAMPLE_DATA_ROOT:-D:/Docker/SampleTemplate}/prometheus"
+        target: /prometheus
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [observability]
+
   redis:
     image: redis:8.12.2-alpine3.23
     environment:
@@ -95,3 +129,6 @@ services:
       retries: 18
       start_period: 60s
     stop_grace_period: 30s
+
+networks:
+  observability: {}
