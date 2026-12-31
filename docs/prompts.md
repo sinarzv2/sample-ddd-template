@@ -1,6 +1,6 @@
 # Sample DDD template implementation prompts
 
-Current baseline fc87b35. 533 tests passed on rerun. See 17G1-17G3-verification.md. Start with 17G3A, then 17G4, optional 17G4A, then 17G5. Preserve explicit API versions, localized 400 for missing versions and Asp.Versioning 10.2.2.
+Current baseline c78bb4d. Both full runs passed 538 tests. [Verification report](17G5A-17G6-verification.md). 17G5A passed. The 17G6 dashboard works on Grafana 13.4.1 with a temporary image override. Jaeger service discovery and health are open. [Start with 17G6A](#17g6a-consolidate-docker-compose-and-verify-grafana-with-jaeger), then continue with 17H. Earlier prompts are historical. Preserve explicit API versions, localized HTTP 400 when missing and Asp.Versioning 10.2.2.
 
 ## Execution order
 
@@ -9,6 +9,8 @@ Current baseline fc87b35. 533 tests passed on rerun. See 17G1-17G3-verification.
 - 15, 15A, 15B, 15C through 15K, 15K1, 16, 16A through 16E, 17: package upgrades, Mapster, Scrutor, Docker and Redis keys.
 - 17A through 17G: Redis and required transactional outbox.
 - 17G1 through 17G5 cover transaction safety, cache performance, OpenTelemetry, Prometheus and operations.
+- 17G5A and 17G6 cover telemetry test isolation and optional Grafana dashboards.
+- 17G6A consolidates Compose profiles, pins Grafana 13.4.1 and addresses Jaeger compatibility.
 - 17H through 17K: integration tests, published API E2E, zero warnings and line coverage gates.
 - 18: project template and CI. Repeat the warning and full test gates on generated projects.
 
@@ -823,6 +825,41 @@ Implement only 17G5. Exercise disabled workers, duplicate fast and deferred inva
 
 Run the EF-only guard, Release build and full isolated test runner including cluster. Preserve the existing 533 scenarios. Report results, skips, warning changes and risks in Persian. Do not commit or push.
 ```
+
+## 17G5A. Diagnose telemetry test isolation before 17H
+
+```text
+Work only on the telemetry test failure in this reusable .NET 11 Clean Architecture and DDD template. Preserve EF-only access, all optional examples, Persian resources, explicit versioning, Mapster, Scrutor, repositories and existing uncommitted Jaeger files. Do not commit or push.
+
+At d8cbd68 plus the local Jaeger changes, two full runs failed at tests/Api.IntegrationTests/TelemetryTests.cs line 99. The inbound span with the supplied ParentSpanId was missing from the snapshot. Six fresh isolated runs with both connection deadline tests passed. Real Kestrel to Collector to Jaeger preserved the remote parent and SQL child. Reproduce in the full isolated script. Capture only safe operation names, timing and parent-match booleans. Check whether TestServer finishes the inbound activity after SendAsync, whether exporter collection reads race with writes, and whether listeners from other hosts interfere. Do not assume the cause. If timing is confirmed, use bounded synchronization on span completion and a thread-safe capture before asserting. Preserve exact parent and child checks, redaction assertions and HTTP metrics. Do not add sleeps, retries, blanket serialization or skips. Change production code only with evidence. Run EF guard, Release build, repeated isolated tests and at least two complete tests/Run-PermissionCacheCluster.ps1 runs including cluster. Report counts and limitations in Persian.
+```
+
+## 17G6. Optional local Grafana dashboards
+
+```text
+Work only on optional local Grafana for this reusable .NET 11 template. Preserve all optional examples, existing Compose profiles and data, the application and all current instrumentation. Read README, docker-compose.yml, docker-compose.jaeger.yml, observability/*.yml and docs/architecture.svg. Do not commit or push.
+
+Add an opt-in pinned Grafana OSS Compose override on the observability network. Bind only 127.0.0.1:3000. Require a local admin secret only when Grafana is enabled. Disable anonymous access and external reporting. Use the existing SAMPLE_DATA_ROOT convention with D:/Docker/SampleTemplate/grafana as the default data path. Provision Prometheus at http://prometheus:9090 and provision Jaeger at http://jaeger:16686 only in tracing mode. Keep dashboard JSON and provisioning YAML versioned. No external downloads at runtime.
+
+Check real metric names and labels first. Provide API request rate, status and latency, fresh outbox backlog and oldest age using the existing recording rules, lost leases, dead letters, SQL fallback and invalidation failures. Distinguish disabled or stale workers from zero backlog. Show scrape health. Reuse Prometheus alert rules. Do not duplicate alerts or promise trace correlation through exemplars when exemplars are disabled. Document manual trace ID lookup and the missing worker linkage. Verify default, metrics-only, dashboards without Jaeger and full tracing profiles. Test dashboard queries with synthetic traffic, stale samples, restart persistence and service outages. Update README, .env.example and both languages of the SVG with English as default. Refresh documentation archive consistently. Report evidence and limitations in Persian.
+```
+
+## 17G6A. Consolidate Docker Compose and verify Grafana with Jaeger
+
+```text
+Implement only 17G6A in sample-ddd-template. Read docs/17G5A-17G6-verification.md, README, all four Compose files, .env.example and observability configs first. Check git status. This is a reusable .NET 11 Clean Architecture and DDD template for larger projects. Keep optional features, all current tests, EF-only access, repositories, IUnitOfWork, Mapster, Scrutor, Persian resources and explicit API versions. Preserve unrelated changes. No application code, package or database changes for this step.
+
+1. Record the effective services, volumes, ports, networks and dependencies in each existing mode using disposable values. Never print or commit secrets. Keep one root docker-compose.yml. SQL Server and Redis start by default. The logging profile adds Elasticsearch. The observability profile adds Collector, Prometheus, Jaeger and Grafana together. Both profiles must compose. Preserve lightweight metrics-only and dashboards-without-Jaeger workflows via explicit service selection and documented optional config selection within the same file. Use the existing nop trace pipeline when Jaeger is omitted. Provision the Jaeger data source only in tracing mode. Test switching back with the same Grafana database. Do not silently leave a broken data source or a retrying exporter. Keep dedicated configs and dashboard JSON under observability/. Update scripts, CI, templates and active instructions before retiring the three redundant override files. Leave historical verification records intact.
+
+2. Upgrade Grafana OSS to grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7. Verify tag and digest. Preserve SQL Server's WSL path, existing mounts including D:/Docker/SampleTemplate via SAMPLE_DATA_ROOT, retention limits, permissions, Jaeger transient storage, health checks and the private observability network. Keep published ports on loopback only. Require strong Grafana credentials only when Grafana runs. Keep anonymous access, external reporting and automatic downloads disabled. Never delete user data, migrate volumes or run down -v on a shared stack.
+
+3. Reproduce the Grafana Jaeger plugin failure on 13.4.1 with Jaeger 2.23.0. Direct TraceID lookup works but service discovery and data source health fail. Compare actual plugin requests with supported Jaeger APIs, including /api/services and /api/v3/services. Find a supported compatible configuration and validate the real data source health, nonempty service list, service search and TraceID lookup of a known HTTP request with its SQL child. Do not fake health, disable checks or silently downgrade. If incompatible, document evidence and propose the smallest compatible change for review. Keep the step open until verified.
+
+4. Preserve all 11 dashboard panels and 13 existing queries. Distinguish pending and firing alerts with legible amber and red indicators and visible text. Verify empty, stale and missing worker samples, collector outage and recovery, multiple workers sharing a queue, real HTTP latency, status and request rate, and synthetic permission and outbox failures. Reuse Prometheus alerts. Verify all queries via Grafana and inspect the rendered dashboard. Recreate containers to verify retained preferences and provisioning.
+
+5. Test default, logging, observability, both profiles, metrics-only and dashboard-only combinations in an isolated Compose project with disposable paths, free ports and temporary credentials. Verify docker compose config and real startup. Run promtool config and rule tests, EF-only guard, Release build and tests/Run-PermissionCacheCluster.ps1 including cluster. Preserve 538 existing cases and report warnings and skips. Update .env.example, README commands, bilingual docs/architecture.svg (English default), plan status and docs/plan.zip. Include the exact commands for switching modes and rollback. Report results and remaining risks in Persian. Do not commit or push.
+```
+
 
 ## 17H. Expand integration coverage and make skips visible
 
