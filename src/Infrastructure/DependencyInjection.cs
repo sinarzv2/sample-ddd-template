@@ -7,6 +7,7 @@ using Infrastructure.Configuration;
 using Infrastructure.Identity;
 using Infrastructure.Identity.Persistence;
 using Infrastructure.Mapping;
+using Infrastructure.Observability;
 using Infrastructure.Permissions;
 using Infrastructure.Persistence;
 using Infrastructure.Persistence.Outbox;
@@ -41,6 +42,8 @@ public static class DependencyInjection
         services.AddDbContext<ApplicationDbContext>((provider, options) =>
         {
             options.UseSqlServer(connectionString);
+            if (provider.GetService<SqlActivityInterceptor>() is { } telemetry)
+                options.AddInterceptors(telemetry);
             if (provider.GetService<PermissionChangeInterceptor>() is { } changes)
                 options.AddInterceptors(changes, provider.GetRequiredService<PermissionCommitInterceptor>());
         });

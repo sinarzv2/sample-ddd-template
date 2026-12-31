@@ -32,6 +32,7 @@ builder.Services.Configure<SiteSettings>(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddApiCurrentUser();
+builder.Services.AddApiTelemetry(builder.Configuration);
 builder.Services.AddInfrastructurePersistence(builder.Configuration.GetConnectionString("SqlServer"));
 if (StartupSettings.ReadOutboxDispatcherEnabled(builder.Configuration))
     builder.Services.AddInfrastructureOutboxDispatcher();

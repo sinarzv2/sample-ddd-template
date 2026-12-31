@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -144,6 +145,7 @@ public sealed class ElasticsearchLoggingTests
         });
         await stub.StartAsync(cancellationToken: cancellationToken);
 
+        using var activity = new Activity("logging-test").SetIdFormat(ActivityIdFormat.W3C).Start();
         await using (var api = new TestingApiFactory("Testing", new Dictionary<string, string?>
         {
             [Section + "Enabled"] = "true",
@@ -162,6 +164,7 @@ public sealed class ElasticsearchLoggingTests
         Assert.True(write.Event.GetProperty("@timestamp").TryGetDateTimeOffset(out _));
         Assert.True(write.Event.TryGetProperty("log.level", out var level), write.Event.GetRawText());
         Assert.Equal("Information", level.GetString());
+        Assert.Equal(activity.TraceId.ToHexString(), write.Event.GetProperty("trace.id").GetString());
     }
 
     private static void AssertValidationError(

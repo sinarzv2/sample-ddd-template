@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Application.Abstractions;
 using Infrastructure.Configuration;
+using Infrastructure.Observability;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
@@ -95,7 +96,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         try
         {
             CheckDeadline();
-            var db = (await WaitForRedis(_connection.Value, deadline.Token)).GetDatabase();
+            var db = (await WaitForRedis(_connection.Value, "redis.connection.wait", deadline.Token)).GetDatabase();
             while (true)
             {
                 CheckDeadline();
@@ -104,7 +105,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
                 retry = true;
                 var started = Stopwatch.GetTimestamp();
                 var result = (RedisResult[])(await WaitForRedis(db.ScriptEvaluateAsync(LookupScript, keys,
-                    [Guid.NewGuid().ToString("N"), _leaseMs, 2 * _ttlMs]), deadline.Token))!;
+                    [Guid.NewGuid().ToString("N"), _leaseMs, 2 * _ttlMs]), "redis.lookup", deadline.Token))!;
                 var lookupObserved = wait.Elapsed;
                 CheckDeadline();
                 switch ((string?)result[0])
@@ -128,7 +129,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
                         CheckDeadline();
                         started = Stopwatch.GetTimestamp();
                         var remaining = (long)await WaitForRedis(db.ScriptEvaluateAsync(PublishScript, keys,
-                            [owner, payload, _ttlMs, _leaseMs, minimumLeaseRemaining]), deadline.Token);
+                            [owner, payload, _ttlMs, _leaseMs, minimumLeaseRemaining]), "redis.publish", deadline.Token);
                         CheckDeadline();
                         if (loaded is null)
                             return null;
@@ -178,17 +179,24 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         return null;
     }
 
-    private static async Task<T> WaitForRedis<T>(Task<T> pending, CancellationToken cancellationToken)
+    private static async Task<T> WaitForRedis<T>(Task<T> pending, string operation, CancellationToken cancellationToken)
     {
+        using var activity = DataActivities.Source.StartActivity(operation, ActivityKind.Client);
         try
         {
             return await pending.WaitAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            activity?.SetStatus(ActivityStatusCode.Error);
             // A late lookup can leave a short-lived lease. Publish still has to pass Lua's fences.
             _ = pending.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+        catch
+        {
+            activity?.SetStatus(ActivityStatusCode.Error);
             throw;
         }
     }
@@ -219,6 +227,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
             return true;
 
         var scope = allUsers ? "all" : "users";
+        using var activity = DataActivities.Source.StartActivity("redis.invalidate", ActivityKind.Client);
         try
         {
             var db = (await _connection.Value.ConfigureAwait(false)).GetDatabase();
@@ -227,6 +236,7 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         }
         catch (Exception exception) when (exception is RedisException or RedisTimeoutException)
         {
+            activity?.SetStatus(ActivityStatusCode.Error);
             InvalidationFailures.Add(1, new KeyValuePair<string, object?>("scope", scope));
             _logger.LogError("{Message}", string.Format(Diagnostics.PermissionCacheInvalidationFailed, scope, exception.GetType().Name));
             return false;

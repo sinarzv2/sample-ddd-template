@@ -296,6 +296,10 @@ dotnet test tests/Api.IntegrationTests -c Release --filter 'FullyQualifiedName~P
 
 The test output prints EF permission SQL and other EF SQL separately, hit rate and in-process HTTP timing for 100 checks after warm-up.
 
+### Optional OpenTelemetry
+
+Set `Telemetry__Enabled=true` to collect API metrics and traces. Set `Telemetry__OtlpEndpoint` explicitly to export them over OTLP HTTP/protobuf. [Step 17G3 configuration and data policy](docs/step-17g3-opentelemetry.md)
+
 ## Cutover and rollback
 
 1. Treat previously committed JWT keys, logging credentials and default admin passwords as exposed. Generate fresh independent JWT keys, revoke and replace the old logging credentials, and rotate any reused credentials, including SQL Server or Redis credentials if exposed. Update the secret store and remove obsolete deployment overrides.
