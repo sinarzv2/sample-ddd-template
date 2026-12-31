@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -12,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using StackExchange.Redis;
@@ -21,7 +23,7 @@ namespace Api.IntegrationTests;
 
 // Runtime activity listeners and the Redis outage tests observe process-wide state.
 [Collection(nameof(DisposableRedisCollection))]
-public sealed class TelemetryTests
+public sealed class TelemetryTests(ITestOutputHelper output)
 {
     private const string Secret = "synthetic-private-value";
 
@@ -54,13 +56,17 @@ public sealed class TelemetryTests
         await stub.StartAsync(token);
         using var outgoing = new HttpClient { BaseAddress = new Uri(Assert.Single(stub.Urls)) };
 
-        var spans = new List<Activity>();
+        var traceId = ActivityTraceId.CreateRandom();
+        var parentId = ActivitySpanId.CreateRandom();
+        var exporter = new HttpTraceCapture(traceId, parentId);
         var metrics = new List<Metric>();
         await using var main = EnabledApi();
         await using var api = main.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.AddOpenTelemetry().WithTracing(tracing => tracing.AddInMemoryExporter(spans))
-                .WithMetrics(provider => provider.AddInMemoryExporter(metrics));
+            services.AddOpenTelemetry()
+                .WithTracing(tracing => tracing.AddProcessor(new SimpleActivityExportProcessor(exporter)))
+                .WithMetrics(provider => provider.AddInMemoryExporter(metrics, options =>
+                    options.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds = Timeout.Infinite));
             services.AddSingleton<IStartupFilter>(new Probe(async context =>
             {
                 var dbOptions = new DbContextOptionsBuilder<ProbeContext>()
@@ -83,18 +89,25 @@ public sealed class TelemetryTests
         }));
 
         using var client = api.CreateClient();
-        var traceId = ActivityTraceId.CreateRandom();
-        var parentId = ActivitySpanId.CreateRandom();
         using var incoming = new HttpRequestMessage(HttpMethod.Post, $"/probe/{Secret}?token={Secret}");
         incoming.Headers.Add("traceparent", $"00-{traceId}-{parentId}-01");
         incoming.Headers.Add("tracestate", $"test={Secret}");
         incoming.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Secret);
         incoming.Content = new StringContent(Secret);
+        var started = Stopwatch.GetTimestamp();
         using var response = await client.SendAsync(incoming, token);
+        var responseReturned = Stopwatch.GetTimestamp();
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        // TestServer can finish sending the response before the host stops its request activity.
+        var (serverSpan, exportedAt) = await exporter.ServerExported.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        output.WriteLine($"HTTP response at {Stopwatch.GetElapsedTime(started, responseReturned).TotalMilliseconds:F3} ms, " +
+            $"HTTP server exported at {Stopwatch.GetElapsedTime(started, exportedAt).TotalMilliseconds:F3} ms, " +
+            $"remote parent matched: {serverSpan.ParentSpanId == parentId}.");
         Assert.True(api.Services.GetRequiredService<TracerProvider>().ForceFlush());
         Assert.True(api.Services.GetRequiredService<MeterProvider>().ForceFlush());
 
+        var spans = exporter.Spans.ToArray();
         var trace = spans.Where(span => span.TraceId == traceId).ToArray();
         var inbound = Assert.Single(trace, span => span.ParentSpanId == parentId);
         var outbound = Assert.Single(trace, span => span.DisplayName == "HTTP client");
@@ -238,6 +251,25 @@ public sealed class TelemetryTests
             app.Map("/probe", branch => branch.Run(handler));
             next(app);
         };
+    }
+
+    private sealed class HttpTraceCapture(ActivityTraceId traceId, ActivitySpanId parentId) : BaseExporter<Activity>
+    {
+        public ConcurrentQueue<Activity> Spans { get; } = new();
+        public TaskCompletionSource<(Activity Span, long Timestamp)> ServerExported { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ExportResult Export(in Batch<Activity> batch)
+        {
+            foreach (var span in batch)
+            {
+                Spans.Enqueue(span);
+                if (span.Kind == ActivityKind.Server && span.TraceId == traceId && span.ParentSpanId == parentId)
+                    ServerExported.TrySetResult((span, Stopwatch.GetTimestamp()));
+            }
+
+            return ExportResult.Success;
+        }
     }
 
     private sealed class ProbeContext(DbContextOptions<ProbeContext> options) : DbContext(options)
