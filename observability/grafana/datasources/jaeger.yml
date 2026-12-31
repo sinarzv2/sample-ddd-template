@@ -1,0 +1,10 @@
+apiVersion: 1
+# Remove this provisioned data source when the tracing override is dropped.
+prune: true
+datasources:
+  - name: Sample Template Jaeger
+    uid: sample-jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    editable: false

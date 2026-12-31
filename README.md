@@ -357,6 +357,49 @@ docker compose -f docker-compose.yml -f docker-compose.jaeger.yml --profile obse
 docker compose --profile observability up -d --wait otel-collector prometheus
 ```
 
+### Optional local Grafana
+
+The Grafana override pins Grafana OSS 13.1.13 and uses the existing `observability` profile. The default stack, Prometheus-only setup above and standalone Jaeger setup use their existing commands. Set a strong local `GRAFANA_ADMIN_PASSWORD` in the private `.env` before starting Grafana. The password initializes the `admin` login on a fresh data directory. Change an existing password in Grafana and update `.env` as needed. Editing `.env` alone leaves the stored password in place.
+
+Create the Prometheus and Grafana data directories under the same `SAMPLE_DATA_ROOT` as in `.env`. The Grafana container user (UID 472) needs write access to its directory. Stop or recreate Grafana using the same data root to retain users and preferences.
+
+```powershell
+$dataRoot = 'D:/Docker/SampleTemplate'  # Match SAMPLE_DATA_ROOT in .env
+'prometheus', 'grafana' | ForEach-Object {
+    New-Item -ItemType Directory -Force -Path (Join-Path $dataRoot $_) | Out-Null
+}
+$grafanaMetrics = @('-f', 'docker-compose.yml', '-f', 'docker-compose.grafana.yml', '--profile', 'observability')
+docker compose @grafanaMetrics config --quiet
+docker compose @grafanaMetrics up -d --wait otel-collector prometheus grafana
+```
+
+Open [Grafana](http://127.0.0.1:3000), sign in as `admin`, and open **Sample Template · Local observability** from **Dashboards**. Its sole published port is `127.0.0.1:3000`. The bundled data sources and panels require no runtime plugin downloads. Anonymous access, external usage reporting and update checks are disabled. Dashboard JSON and provisioning YAML live in [observability/grafana](observability/grafana) and mount read-only.
+
+The dashboard queries Prometheus at `http://prometheus:9090` over the observability network. Use the API telemetry settings above, then send a few requests and allow time for export and at least two scrapes. The request rate and latency use the ASP.NET Core duration histogram. The status chart groups requests by `http_response_status_code`. The counter charts show lost leases, dead letters, permission SQL fallback and Redis invalidation failures. An absent counter can indicate that the feature is disabled or its series has yet to be emitted.
+
+The two Outbox stats use the existing freshness-filtered recording rules. A fresh zero is a valid sample. **Stale** means the observed workers last sampled SQL at least two minutes ago. **No worker sample** covers a disabled dispatcher, a worker that has yet to sample, and samples that have expired from the Collector. The metrics cannot distinguish those cases once the series disappears. Check **Collector scrape** separately. A data-source error indicates Grafana could not query Prometheus. The dashboard reads pending and firing alerts from Prometheus. Their definitions stay in [alerts.yml](observability/alerts.yml).
+
+For dashboards with tracing, load both Jaeger overrides. The Grafana Jaeger data source appears in this mode and queries `http://jaeger:16686` on the observability network.
+
+```powershell
+$grafanaTracing = @('-f', 'docker-compose.yml', '-f', 'docker-compose.jaeger.yml',
+    '-f', 'docker-compose.grafana.yml', '-f', 'docker-compose.grafana.jaeger.yml',
+    '--profile', 'observability')
+docker compose @grafanaTracing config --quiet
+docker compose @grafanaTracing up -d --wait otel-collector prometheus jaeger grafana
+```
+
+For a sampled API request, copy the trace ID from Serilog or the 32 hexadecimal characters in the trace ID field of its W3C `traceparent`. In Grafana **Explore**, select **Sample Template Jaeger**, select the **Trace ID** query type, paste the ID and run the query. You can also open that ID in the [Jaeger UI](http://127.0.0.1:16686). Exemplars are disabled in the API, so the metric charts have no automatic trace links. Deferred Outbox workers do not carry the originating HTTP trace context.
+
+To return from tracing to dashboards only, remove the Jaeger container and apply the metrics override again. Grafana removes the provisioned Jaeger data source from the retained database. To stop just Grafana, use `docker compose @grafanaMetrics stop grafana` (or `@grafanaTracing` in tracing mode).
+
+```powershell
+docker compose @grafanaTracing rm -sf jaeger
+docker compose @grafanaMetrics up -d --wait otel-collector prometheus grafana
+```
+
+See the [interactive architecture map](docs/architecture.svg) for the metrics and tracing paths. Open it directly in a browser to switch between English and Persian. [Grafana Docker configuration](https://grafana.com/docs/grafana/latest/setup-grafana/configure-docker/) · [Jaeger data source](https://grafana.com/docs/grafana/latest/datasources/jaeger/)
+
 ## Cutover and rollback
 
 1. Treat previously committed JWT keys, logging credentials and default admin passwords as exposed. Generate fresh independent JWT keys, revoke and replace the old logging credentials, and rotate any reused credentials, including SQL Server or Redis credentials if exposed. Update the secret store and remove obsolete deployment overrides.

@@ -1,0 +1,6 @@
+services:
+  grafana:
+    volumes:
+      - ./observability/grafana/datasources/jaeger.yml:/etc/grafana/provisioning/datasources/jaeger.yml:ro
+    depends_on:
+      - jaeger
