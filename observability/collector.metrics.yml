@@ -1,0 +1,5 @@
+# Use the base configuration's nop exporter when running without Jaeger.
+service:
+  pipelines:
+    traces:
+      exporters: [nop]

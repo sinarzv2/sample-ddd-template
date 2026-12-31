@@ -1,0 +1,3 @@
+apiVersion: 1
+# Grafana prunes the previous tracing source through its provisioned prune flag.
+datasources: []

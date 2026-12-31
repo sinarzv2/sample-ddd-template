@@ -1,6 +1,6 @@
 # Sample DDD template implementation prompts
 
-Current baseline c78bb4d. Both full runs passed 538 tests. [Verification report](17G5A-17G6-verification.md). 17G5A passed. The 17G6 dashboard works on Grafana 13.4.1 with a temporary image override. Jaeger service discovery and health are open. [Start with 17G6A](#17g6a-consolidate-docker-compose-and-verify-grafana-with-jaeger), then continue with 17H. Earlier prompts are historical. Preserve explicit API versions, localized HTTP 400 when missing and Asp.Versioning 10.2.2.
+17G5A and the 17G6 dashboard passed verification. [Historical report](17G5A-17G6-verification.md) The single Compose file and Grafana 13.4.1 pin are implemented. 17G6A stays open until the Grafana Jaeger data source passes health, discovery, service search and Trace ID lookup together. [17G6A verification](17G6A-verification.md) Use the current [README](../README.md#full-observability-with-jaeger) for Compose commands. Earlier prompts record their original scope. Preserve explicit API versions, localized HTTP 400 when missing and Asp.Versioning 10.2.2.
 
 ## Execution order
 
@@ -10,7 +10,7 @@ Current baseline c78bb4d. Both full runs passed 538 tests. [Verification report]
 - 17A through 17G: Redis and required transactional outbox.
 - 17G1 through 17G5 cover transaction safety, cache performance, OpenTelemetry, Prometheus and operations.
 - 17G5A and 17G6 cover telemetry test isolation and optional Grafana dashboards.
-- 17G6A consolidates Compose profiles, pins Grafana 13.4.1 and addresses Jaeger compatibility.
+- 17G6A consolidated Compose and pinned Grafana 13.4.1. Grafana Jaeger service search remains open.
 - 17H through 17K: integration tests, published API E2E, zero warnings and line coverage gates.
 - 18: project template and CI. Repeat the warning and full test gates on generated projects.
 
@@ -846,6 +846,8 @@ Check real metric names and labels first. Provide API request rate, status and l
 
 ## 17G6A. Consolidate Docker Compose and verify Grafana with Jaeger
 
+This step remains open. See [17G6A verification](17G6A-verification.md) for the remaining plugin compatibility gate.
+
 ```text
 Implement only 17G6A in sample-ddd-template. Read docs/17G5A-17G6-verification.md, README, all four Compose files, .env.example and observability configs first. Check git status. This is a reusable .NET 11 Clean Architecture and DDD template for larger projects. Keep optional features, all current tests, EF-only access, repositories, IUnitOfWork, Mapster, Scrutor, Persian resources and explicit API versions. Preserve unrelated changes. No application code, package or database changes for this step.
 
@@ -924,7 +926,7 @@ This is a reusable Clean Architecture and DDD sample for larger projects. An unu
 
 Work in sample-ddd-template. Implement only step 18 (Ship a reusable template and CI workflow). Inspect git status and the current repository layout first. Find renamed files by class name. Preserve unrelated work.
 
-Organize Domain.Tests, Application.Tests, Infrastructure.IntegrationTests, Api.IntegrationTests, Api.EndToEndTests and Architecture.Tests. Preserve every test and keep any architecture checks that inspect source paths working. Include a template capability inventory explaining why optional examples exist, how to enable them and what to customize. Verify the generated solution includes Mapster, Scrutor, repositories and IUnitOfWork. Enforce per-assembly line coverage gates of 90% Domain, 85% Application and 80% SharedKernel. Enforce zero warnings, repeat full integration and published API E2E tests, and flag missing required tests. Run isolated SQL Server and Redis tests. Configure CI with SDK 11 for restore, build, tests, audit and migration checks. Include both embedded scripts and the outbox migration, worker and operating guide in template verification. Validate docker-compose.yml with and without the logging profile. Override the Windows storage root with a disposable CI directory. Write a Persian README for configuration, Compose, bootstrap, upgrades, rollback and how consumers can customize WeatherForecast and business samples without removing them from the template. Add dotnet new template metadata and renaming instructions. Include docker-compose.yml and .env.example in generated projects. Document how separate projects can override the default data root and ports to avoid collisions.
+Organize Domain.Tests, Application.Tests, Infrastructure.IntegrationTests, Api.IntegrationTests, Api.EndToEndTests and Architecture.Tests. Preserve every test and keep any architecture checks that inspect source paths working. Include a template capability inventory explaining why optional examples exist, how to enable them and what to customize. Verify the generated solution includes Mapster, Scrutor, repositories and IUnitOfWork. Enforce per-assembly line coverage gates of 90% Domain, 85% Application and 80% SharedKernel. Enforce zero warnings, repeat full integration and published API E2E tests, and flag missing required tests. Run isolated SQL Server and Redis tests. Configure CI with SDK 11 for restore, build, tests, audit and migration checks. Include both embedded scripts and the outbox migration, worker and operating guide in template verification. Validate docker-compose.yml in default mode, with each profile, with both profiles and with explicit metrics and dashboard service selection. Override the Windows storage root with a disposable CI directory. Write a Persian README for configuration, Compose, bootstrap, upgrades, rollback and how consumers can customize WeatherForecast and business samples without removing them from the template. Add dotnet new template metadata and renaming instructions. Include docker-compose.yml, .env.example and the observability configuration and dashboard files in generated projects. Document how separate projects can override the default data root and ports to avoid collisions.
 
 Acceptance criteria
 Generate a differently named project in a temporary directory. Verify restore, build, tests, Compose validation and a smoke test. Exclude real .env files, personal database names, secrets, bin and obj from generated output.

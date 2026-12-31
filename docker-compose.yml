@@ -29,11 +29,19 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector:0.167.0
     profiles: [observability]
-    command: ["--config=/etc/otelcol/collector.yml"]
+    command:
+      - --config=/etc/otelcol/collector.yml
+      - --config=/etc/otelcol/mode.yml
     ports:
       - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
     volumes:
       - ./observability/collector.yml:/etc/otelcol/collector.yml:ro
+      - type: bind
+        source: ./observability/collector.${SAMPLE_OBSERVABILITY_MODE:-jaeger}.yml
+        target: /etc/otelcol/mode.yml
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [observability]
 
   prometheus:
@@ -129,6 +137,77 @@ services:
       retries: 18
       start_period: 60s
     stop_grace_period: 30s
+
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    profiles: [observability]
+    command: ["--config=/etc/jaeger/jaeger.yml"]
+    ports:
+      - "127.0.0.1:${JAEGER_PORT:-16686}:16686"
+    volumes:
+      - ./observability/jaeger.yml:/etc/jaeger/jaeger.yml:ro
+    networks: [observability]
+
+  grafana:
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-}"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+    # Compose interpolates inactive profiles too, so validate the password at startup.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        LC_ALL=C
+        export LC_ALL
+        invalid_password() {
+          printf '%s\n' 'Set GRAFANA_ADMIN_PASSWORD to a strong local password (at least 16 characters with uppercase, lowercase, digit and symbol).' >&2
+          exit 1
+        }
+        [ "$${#GF_SECURITY_ADMIN_PASSWORD}" -ge 16 ] || invalid_password
+        case "$$GF_SECURITY_ADMIN_PASSWORD" in *[A-Z]*) ;; *) invalid_password ;; esac
+        case "$$GF_SECURITY_ADMIN_PASSWORD" in *[a-z]*) ;; *) invalid_password ;; esac
+        case "$$GF_SECURITY_ADMIN_PASSWORD" in *[0-9]*) ;; *) invalid_password ;; esac
+        case "$$GF_SECURITY_ADMIN_PASSWORD" in *[[:punct:]]*) ;; *) invalid_password ;; esac
+        exec /run.sh
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - type: bind
+        source: "${SAMPLE_DATA_ROOT:-D:/Docker/SampleTemplate}/grafana"
+        target: /var/lib/grafana
+        bind:
+          create_host_path: false
+      - ./observability/grafana/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - type: bind
+        source: ./observability/grafana/datasources/${SAMPLE_OBSERVABILITY_MODE:-jaeger}.yml
+        target: /etc/grafana/provisioning/datasources/tracing.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/sample-template.yml:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana-dashboards:ro
+    depends_on:
+      - otel-collector
+      - prometheus
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    networks: [observability]
 
 networks:
   observability: {}

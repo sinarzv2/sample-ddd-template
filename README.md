@@ -4,7 +4,7 @@ The API validates its configuration before accepting requests. Web startup leave
 
 ## Local development
 
-Run these commands from the repository root in PowerShell 7 on x64 Windows. Start Docker Desktop in Linux container mode with the **WSL 2** backend. Compose runs SQL Server Developer and Redis. The API runs on Windows. The `logging` profile adds one Elasticsearch node.
+Run these commands from the repository root in PowerShell 7 on x64 Windows. Start Docker Desktop in Linux container mode with the **WSL 2** backend. The root Compose file starts SQL Server Developer and Redis by default. The API runs on Windows. The `logging` profile adds one Elasticsearch node. The `observability` profile adds Collector, Prometheus, Jaeger and Grafana. You can enable both profiles together.
 
 The images are pinned to SQL Server 2025 CU11 GDR1 on Ubuntu 24.04 (engine 17.0.5075.4), Redis 8.12.2 on Alpine 3.23, and Elasticsearch 9.6.0 from Elastic's Docker Hub repository. The optional Elasticsearch sink uses Elastic.Serilog.Sinks 9.0.0. [SQL Server builds](https://learn.microsoft.com/en-us/troubleshoot/sql/releases/sqlserver-2025/build-versions) · [Redis image tags](https://hub.docker.com/_/redis) · [Elasticsearch image](https://hub.docker.com/r/elastic/elasticsearch/tags?name=9.6.0) · [Elastic sink package](https://www.nuget.org/packages/Elastic.Serilog.Sinks/9.0.0)
 
@@ -152,7 +152,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Bootstrap failed' }
 dotnet run --project src/Api
 ```
 
-Stop the host API with Ctrl+C, then run `docker compose --profile logging down`. This stops either variant and leaves the bind-mounted files in place. Keep the same data root on startup. Redis uses AOF. SQL Server retains the initialized `sa` password in its database, so changing `.env` alone can break authentication. If you reset the `elastic` password through Elasticsearch, update both `.env` and the API's sink credentials. Back up the data before applying migrations or changing image versions. Container removal leaves migrations in place, and older images may be unable to open data written by newer versions.
+Stop the host API with Ctrl+C, then run `docker compose --profile logging --profile observability down`. This stops the project and leaves the bind-mounted files in place. Keep the same data root on startup. Redis uses AOF. SQL Server retains the initialized `sa` password in its database, so changing `.env` alone can break authentication. If you reset the `elastic` password through Elasticsearch, update both `.env` and the API's sink credentials. Back up the data before applying migrations or changing image versions. Container removal leaves migrations in place, and older images may be unable to open data written by newer versions.
 
 ## Build and test
 
@@ -300,12 +300,14 @@ The test output prints EF permission SQL and other EF SQL separately, hit rate a
 
 Set `Telemetry__Enabled=true` to collect API metrics and traces. Set `Telemetry__OtlpEndpoint` explicitly to export them over OTLP HTTP/protobuf. [Step 17G3 configuration and data policy](docs/step-17g3-opentelemetry.md)
 
-### Optional local Prometheus (17G4)
+### Metrics only
 
 On Windows with Docker Desktop in Linux-container mode, create the Prometheus data directory and start the two observability services. Use the existing Compose `.env` setup for interpolation. If you set `SAMPLE_DATA_ROOT`, create its `prometheus` subdirectory instead. The container user needs write access to that directory.
 
 ```powershell
 New-Item -ItemType Directory -Force D:/Docker/SampleTemplate/prometheus
+$env:SAMPLE_OBSERVABILITY_MODE = 'metrics'
+docker compose --profile observability config --quiet otel-collector prometheus
 docker compose --profile observability up -d --wait otel-collector prometheus
 $env:Telemetry__Enabled = 'true'
 $env:Telemetry__OtlpEndpoint = 'http://127.0.0.1:4318'
@@ -334,14 +336,18 @@ docker compose --profile observability exec prometheus promtool check config /et
 docker compose --profile observability exec prometheus promtool test rules /etc/prometheus/alerts.test.yml
 ```
 
-For console-only operation, leave telemetry and Elasticsearch disabled and start the API normally. To stop the observability profile, clear the API's OTLP endpoint, restart the API and run `docker compose --profile observability stop prometheus otel-collector`.
+For console-only operation, leave telemetry and Elasticsearch disabled and start the API normally. To stop observability, clear the API's OTLP endpoint, restart the API and run `docker compose --profile observability stop grafana jaeger prometheus otel-collector`.
 
-### Optional local Jaeger (17G4A)
+### Full observability with Jaeger
 
-Use the same Compose project and API settings as in the Prometheus setup. Add the Jaeger override explicitly to start the pinned Jaeger v2.23.0 all-in-one with the existing Collector and Prometheus.
+Use the same Compose project and API settings as in the Prometheus setup. Create the Grafana directory and set its password as described below before starting the full profile. Use `jaeger` for the Collector's trace exporter and Grafana's trace data source.
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.jaeger.yml --profile observability up -d --wait otel-collector prometheus jaeger
+$env:SAMPLE_OBSERVABILITY_MODE = 'jaeger'
+docker compose --profile observability config --quiet
+docker compose --profile observability up -d --wait --wait-timeout 240
+# To also include Elasticsearch, set ELASTIC_PASSWORD and use both profiles.
+docker compose --profile logging --profile observability up -d --wait --wait-timeout 240
 ```
 
 The API uses one OTLP HTTP/protobuf base address, `http://127.0.0.1:4318` by default. The Collector forwards `/v1/traces` to `jaeger:4317` using OTLP/gRPC on the private Compose network. It serves samples received on `/v1/metrics` at `otel-collector:8889` for the existing Prometheus scrape. The Jaeger UI is its only published port, bound to `127.0.0.1:16686`. Both telemetry paths stay local and application logs stay in Serilog.
@@ -350,16 +356,11 @@ Jaeger holds up to 10,000 traces in memory. Older traces can be evicted at capac
 
 For a disposable smoke test, temporarily launch the API with `Telemetry__TraceSampleRatio=1`. Make a versioned request against the disposable database, such as `POST /api/v1/account/login` with a synthetic account. Find the same trace ID from Serilog or a supplied W3C `traceparent` in the [Jaeger UI](http://127.0.0.1:16686). Look for `sql.execute` and, on permission-cache requests that use Redis, `redis.lookup` under the HTTP span. A cache hit can skip SQL. Recheck `up{job="otel-collector"}` and restore the previous sample ratio before restarting the API. The [17G3 data policy](docs/step-17g3-opentelemetry.md) covers the span and metric attributes. Deferred Outbox delivery has no automatic HTTP-to-worker trace continuity.
 
-To return to metrics-only mode, remove Jaeger and reapply the base Collector configuration.
+To run Jaeger without Grafana, use `SAMPLE_OBSERVABILITY_MODE=jaeger` and select `otel-collector prometheus jaeger` explicitly with `docker compose --profile observability up -d --wait`. If Grafana was running in this project, stop it with `docker compose --profile observability stop grafana`.
 
-```powershell
-docker compose -f docker-compose.yml -f docker-compose.jaeger.yml --profile observability rm -sf jaeger
-docker compose --profile observability up -d --wait otel-collector prometheus
-```
+### Dashboards without Jaeger
 
-### Optional local Grafana
-
-The Grafana override pins Grafana OSS 13.1.13 and uses the existing `observability` profile. The default stack, Prometheus-only setup above and standalone Jaeger setup use their existing commands. Set a strong local `GRAFANA_ADMIN_PASSWORD` in the private `.env` before starting Grafana. The password initializes the `admin` login on a fresh data directory. Change an existing password in Grafana and update `.env` as needed. Editing `.env` alone leaves the stored password in place.
+Compose pins Grafana OSS 13.4.1 by digest. Before starting Grafana, set a random local `GRAFANA_ADMIN_PASSWORD` in the private `.env` with at least 16 characters and uppercase, lowercase, digits and symbols. The password initializes the `admin` login on a fresh data directory. Change an existing user's password in Grafana and update `.env` as needed. Editing `.env` alone leaves the stored password in place.
 
 Create the Prometheus and Grafana data directories under the same `SAMPLE_DATA_ROOT` as in `.env`. The Grafana container user (UID 472) needs write access to its directory. Stop or recreate Grafana using the same data root to retain users and preferences.
 
@@ -368,37 +369,57 @@ $dataRoot = 'D:/Docker/SampleTemplate'  # Match SAMPLE_DATA_ROOT in .env
 'prometheus', 'grafana' | ForEach-Object {
     New-Item -ItemType Directory -Force -Path (Join-Path $dataRoot $_) | Out-Null
 }
-$grafanaMetrics = @('-f', 'docker-compose.yml', '-f', 'docker-compose.grafana.yml', '--profile', 'observability')
-docker compose @grafanaMetrics config --quiet
-docker compose @grafanaMetrics up -d --wait otel-collector prometheus grafana
+$env:SAMPLE_OBSERVABILITY_MODE = 'metrics'
+docker compose --profile observability config --quiet otel-collector prometheus grafana
+docker compose --profile observability up -d --wait otel-collector prometheus grafana
 ```
 
-Open [Grafana](http://127.0.0.1:3000), sign in as `admin`, and open **Sample Template · Local observability** from **Dashboards**. Its sole published port is `127.0.0.1:3000`. The bundled data sources and panels require no runtime plugin downloads. Anonymous access, external usage reporting and update checks are disabled. Dashboard JSON and provisioning YAML live in [observability/grafana](observability/grafana) and mount read-only.
+Open [Grafana](http://127.0.0.1:3000), sign in as `admin`, and open **Sample Template · Local observability** from **Dashboards**. Grafana and Jaeger publish only on loopback. Set `GRAFANA_PORT` or `JAEGER_PORT` in `.env` to change their host ports. The bundled data sources and panels require no runtime plugin downloads. Anonymous access, external usage reporting and update checks are disabled. Dashboard JSON and provisioning YAML live in [observability/grafana](observability/grafana) and mount read-only.
 
 The dashboard queries Prometheus at `http://prometheus:9090` over the observability network. Use the API telemetry settings above, then send a few requests and allow time for export and at least two scrapes. The request rate and latency use the ASP.NET Core duration histogram. The status chart groups requests by `http_response_status_code`. The counter charts show lost leases, dead letters, permission SQL fallback and Redis invalidation failures. An absent counter can indicate that the feature is disabled or its series has yet to be emitted.
 
-The two Outbox stats use the existing freshness-filtered recording rules. A fresh zero is a valid sample. **Stale** means the observed workers last sampled SQL at least two minutes ago. **No worker sample** covers a disabled dispatcher, a worker that has yet to sample, and samples that have expired from the Collector. The metrics cannot distinguish those cases once the series disappears. Check **Collector scrape** separately. A data-source error indicates Grafana could not query Prometheus. The dashboard reads pending and firing alerts from Prometheus. Their definitions stay in [alerts.yml](observability/alerts.yml).
+The two Outbox stats use the existing freshness-filtered recording rules. A fresh zero is a valid sample. **Stale** means the observed workers last sampled SQL at least two minutes ago. **No worker sample** covers a disabled dispatcher, a worker that has yet to sample, and samples that have expired from the Collector. The metrics cannot distinguish those cases once the series disappears. Check **Collector scrape** separately. A data-source error indicates Grafana could not query Prometheus. **Active Prometheus alerts** displays the alert name and state, with amber for pending and red for firing. The rules live in [alerts.yml](observability/alerts.yml).
 
-For dashboards with tracing, load both Jaeger overrides. The Grafana Jaeger data source appears in this mode and queries `http://jaeger:16686` on the observability network.
+In tracing mode Grafana provisions **Sample Template Jaeger** at `http://jaeger:16686` on the observability network. With Grafana 13.4.1 and Jaeger 2.23.0, **Trace ID** in Grafana Explore can look up a sampled request, but data source health and service search fail. Use the [Jaeger UI](http://127.0.0.1:16686) for service discovery and search. [17G6A verification](docs/17G6A-verification.md)
 
-```powershell
-$grafanaTracing = @('-f', 'docker-compose.yml', '-f', 'docker-compose.jaeger.yml',
-    '-f', 'docker-compose.grafana.yml', '-f', 'docker-compose.grafana.jaeger.yml',
-    '--profile', 'observability')
-docker compose @grafanaTracing config --quiet
-docker compose @grafanaTracing up -d --wait otel-collector prometheus jaeger grafana
-```
+For direct lookup, copy the trace ID from Serilog or the 32 hexadecimal characters in the trace ID field of its W3C `traceparent`. In Grafana **Explore**, select **Sample Template Jaeger**, select **Trace ID**, paste the ID and run the query. Exemplars are disabled in the API, so the metric charts have no automatic trace links. Deferred Outbox workers do not carry the originating HTTP trace context.
 
-For a sampled API request, copy the trace ID from Serilog or the 32 hexadecimal characters in the trace ID field of its W3C `traceparent`. In Grafana **Explore**, select **Sample Template Jaeger**, select the **Trace ID** query type, paste the ID and run the query. You can also open that ID in the [Jaeger UI](http://127.0.0.1:16686). Exemplars are disabled in the API, so the metric charts have no automatic trace links. Deferred Outbox workers do not carry the originating HTTP trace context.
+### Switch modes and roll back observability
 
-To return from tracing to dashboards only, remove the Jaeger container and apply the metrics override again. Grafana removes the provisioned Jaeger data source from the retained database. To stop just Grafana, use `docker compose @grafanaMetrics stop grafana` (or `@grafanaTracing` in tracing mode).
+Run the following commands with the same Compose project and data paths. Switching to dashboards-only recreates the Collector with its `nop` trace exporter and removes the template's Jaeger data source from the existing Grafana database. Compose leaves unselected running services up, so stop Jaeger after the mode change.
 
 ```powershell
-docker compose @grafanaTracing rm -sf jaeger
-docker compose @grafanaMetrics up -d --wait otel-collector prometheus grafana
+$env:SAMPLE_OBSERVABILITY_MODE = 'metrics'
+docker compose --profile observability up -d --wait otel-collector prometheus grafana
+if ($LASTEXITCODE -ne 0) { throw 'Observability mode switch failed' }
+docker compose --profile observability stop jaeger
+
+# From dashboards-only to metrics-only.
+docker compose --profile observability stop grafana
+docker compose --profile observability up -d --wait otel-collector prometheus
+
+# Back to full tracing. Omit logging unless you also want Elasticsearch.
+$env:SAMPLE_OBSERVABILITY_MODE = 'jaeger'
+docker compose --profile observability up -d --wait --wait-timeout 240
+
+# Return to the default stack.
+docker compose --profile observability stop grafana jaeger prometheus otel-collector
+docker compose --profile logging stop elasticsearch
+docker compose up -d --wait --wait-timeout 240
 ```
 
-See the [interactive architecture map](docs/architecture.svg) for the metrics and tracing paths. Open it directly in a browser to switch between English and Persian. [Grafana Docker configuration](https://grafana.com/docs/grafana/latest/setup-grafana/configure-docker/) · [Jaeger data source](https://grafana.com/docs/grafana/latest/datasources/jaeger/)
+To roll back the Compose definition, stop the current project without removing volumes and use the previous Compose definition from a separate worktree. Set `$project` to this stack's existing project name, and set `$localEnv` to the absolute path to its private `.env`. Run these commands from the current repository root. This restores the previous default stack. Use `--profile logging` to restore Elasticsearch as well. For an older Grafana, use a separate pre-upgrade backup of its data directory. Keep the 13.4.1 database for the current image.
+
+```powershell
+$localEnv = (Resolve-Path .env).Path
+$project = 'sample-ddd-template'  # Match the existing project name.
+docker compose --env-file $localEnv -p $project --profile logging --profile observability down
+if ($LASTEXITCODE -ne 0) { throw 'Stopping the current stack failed' }
+git worktree add --detach ../sample-ddd-template-pre-17g6a ffa63c8
+docker compose --env-file $localEnv -p $project -f ../sample-ddd-template-pre-17g6a/docker-compose.yml up -d --wait --wait-timeout 240
+```
+
+Open the architecture map directly in a browser to switch between English and Persian. [Architecture map](docs/architecture.svg) · [Grafana Docker configuration](https://grafana.com/docs/grafana/latest/setup-grafana/configure-docker/) · [Jaeger data source](https://grafana.com/docs/grafana/latest/datasources/jaeger/)
 
 ## Cutover and rollback
 
