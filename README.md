@@ -312,7 +312,7 @@ $env:Telemetry__OtlpEndpoint = 'http://127.0.0.1:4318'
 # Start the Windows API from this session with your normal SQL and JWT settings.
 ```
 
-Use the configured `OTLP_HTTP_PORT` in the API endpoint if you override the default. The API posts metrics and traces to the same loopback listener. The Collector serves metrics on port 8889 inside the observability network and discards traces locally. Trace forwarding is reserved for 17G4A. Prometheus stores metrics under the data directory with 15-day and 2 GiB retention limits. The size limit applies to persisted blocks, so allow additional disk for the WAL and head data.
+Use the configured `OTLP_HTTP_PORT` in the API endpoint if you override the default. The API posts metrics and traces to the same loopback listener. In metrics-only mode, the Collector serves metrics on port 8889 inside the observability network and discards traces locally. Prometheus stores metrics under the data directory with 15-day and 2 GiB retention limits. The size limit applies to persisted blocks, so allow additional disk for the WAL and head data.
 
 Open [Prometheus](http://127.0.0.1:9090), check [Targets](http://127.0.0.1:9090/targets) and review [Alerts](http://127.0.0.1:9090/alerts). Substitute `PROMETHEUS_PORT` if customized. `/-/ready` checks Prometheus readiness and `up{job="otel-collector"}` checks the scrape. API series appear after it handles traffic and exports a batch. Enable the outbox dispatcher and permission cache separately to see their metrics. Alerts are evaluated and displayed locally.
 
@@ -335,6 +335,27 @@ docker compose --profile observability exec prometheus promtool test rules /etc/
 ```
 
 For console-only operation, leave telemetry and Elasticsearch disabled and start the API normally. To stop the observability profile, clear the API's OTLP endpoint, restart the API and run `docker compose --profile observability stop prometheus otel-collector`.
+
+### Optional local Jaeger (17G4A)
+
+Use the same Compose project and API settings as in the Prometheus setup. Add the Jaeger override explicitly to start the pinned Jaeger v2.23.0 all-in-one with the existing Collector and Prometheus.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.jaeger.yml --profile observability up -d --wait otel-collector prometheus jaeger
+```
+
+The API uses one OTLP HTTP/protobuf base address, `http://127.0.0.1:4318` by default. The Collector forwards `/v1/traces` to `jaeger:4317` using OTLP/gRPC on the private Compose network. It serves samples received on `/v1/metrics` at `otel-collector:8889` for the existing Prometheus scrape. The Jaeger UI is its only published port, bound to `127.0.0.1:16686`. Both telemetry paths stay local and application logs stay in Serilog.
+
+Jaeger holds up to 10,000 traces in memory. Older traces can be evicted at capacity, and restarting Jaeger clears that memory. During an outage the Collector retries within its in-memory queue and retry limits. Delivery is best effort, so traces can be lost and a retry after a lost acknowledgement can repeat a batch. The API and Prometheus scrape can continue while Jaeger is unavailable. [Jaeger all-in-one documentation](https://www.jaegertracing.io/docs/2.23/getting-started/)
+
+For a disposable smoke test, temporarily launch the API with `Telemetry__TraceSampleRatio=1`. Make a versioned request against the disposable database, such as `POST /api/v1/account/login` with a synthetic account. Find the same trace ID from Serilog or a supplied W3C `traceparent` in the [Jaeger UI](http://127.0.0.1:16686). Look for `sql.execute` and, on permission-cache requests that use Redis, `redis.lookup` under the HTTP span. A cache hit can skip SQL. Recheck `up{job="otel-collector"}` and restore the previous sample ratio before restarting the API. The [17G3 data policy](docs/step-17g3-opentelemetry.md) covers the span and metric attributes. Deferred Outbox delivery has no automatic HTTP-to-worker trace continuity.
+
+To return to metrics-only mode, remove Jaeger and reapply the base Collector configuration.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.jaeger.yml --profile observability rm -sf jaeger
+docker compose --profile observability up -d --wait otel-collector prometheus
+```
 
 ## Cutover and rollback
 
