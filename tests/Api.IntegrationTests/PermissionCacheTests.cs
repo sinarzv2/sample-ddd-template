@@ -600,7 +600,7 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
         var logs = new PermissionOutboxLogs();
         var writer = CreateHost(ttlSeconds: ttl, outboxLogs: logs);
         using var writerClient = CreateClient(writer);
-        var measurements = new ConcurrentQueue<(string Name, double Value)>();
+        var measurements = new ConcurrentQueue<(string Name, double Value, KeyValuePair<string, object?>[] Tags)>();
         using var meter = new MeterListener
         {
             InstrumentPublished = (instrument, listener) =>
@@ -609,8 +609,8 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
                     listener.EnableMeasurementEvents(instrument);
             }
         };
-        meter.SetMeasurementEventCallback<long>((instrument, value, _, _) => measurements.Enqueue((instrument.Name, value)));
-        meter.SetMeasurementEventCallback<double>((instrument, value, _, _) => measurements.Enqueue((instrument.Name, value)));
+        meter.SetMeasurementEventCallback<long>((instrument, value, tags, _) => measurements.Enqueue((instrument.Name, value, tags.ToArray())));
+        meter.SetMeasurementEventCallback<double>((instrument, value, tags, _) => measurements.Enqueue((instrument.Name, value, tags.ToArray())));
         meter.Start();
 
         await using var scope = writer.Services.CreateAsyncScope();
@@ -721,19 +721,133 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
                          "outbox.delivery.age", "outbox.delivery.failures", "outbox.delivery.retries" })
                 Assert.Contains(measurements, measure => measure.Name == name && measure.Value > 0);
 
+            Assert.Contains(measurements, measure => measure.Name == "outbox.delivery.failures" &&
+                measure.Tags.Length == 1 && Equals(measure.Tags[0].Value, nameof(OutboxFailureCode.DeliveryFailed)));
+            foreach (var measure in measurements)
+            {
+                if (measure.Name == "outbox.delivery.failures")
+                {
+                    var tag = Assert.Single(measure.Tags);
+                    Assert.Equal("failure_code", tag.Key);
+                    Assert.Contains(tag.Value, Enum.GetNames<OutboxFailureCode>());
+                }
+                else
+                    Assert.Empty(measure.Tags);
+            }
+
             Assert.Contains(logs.Entries, entry => entry.Category == nameof(OutboxDispatcher));
             foreach (var entry in logs.Entries)
             {
                 Assert.Null(entry.Exception);
                 Assert.False(new[] { _userId.ToString(), _userId.ToString("N"), _token, _secret, _encryption,
                     WeatherClaim.Value, RevokeClaim.Value, RedisEndpoint, generation.ToString(), failed.Payload,
-                    SqlEndpoint, UserName }.Any(value => entry.Message.Contains(value, StringComparison.OrdinalIgnoreCase)),
+                    SqlEndpoint, UserName, _instance, JsonSerializer.Deserialize<PermissionInvalidationV1>(failed.Payload)!.Destination
+                    }.Any(value => entry.Message.Contains(value, StringComparison.OrdinalIgnoreCase)),
                     "The invalidation log included sensitive data.");
             }
         }
         finally
         {
             await admin.ExecuteAsync("ACL", "SETUSER", "default", "+del", "+unlink");
+        }
+    }
+
+    [PermissionServicesFact]
+    public async Task Disabled_worker_preserves_fast_invalidation_and_drift_requires_matching_namespace_for_replay()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = deadline.Token;
+        var redis = _redis.GetDatabase();
+        var environment = _first.Services.GetRequiredService<IHostEnvironment>();
+        var matchingKey = new PermissionCacheKeys($"{_instance}-30", environment.ApplicationName, environment.EnvironmentName)
+            .UserGeneration(_userId);
+        var driftedKey = new PermissionCacheKeys($"{_instance}-30-drift", environment.ApplicationName, environment.EnvironmentName)
+            .UserGeneration(_userId);
+        Assert.DoesNotContain(_first.Services.GetServices<IHostedService>(), service => service is OutboxDispatcher);
+
+        await ChangeUser(_first, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        var granted = await redis.StringGetAsync(matchingKey);
+        Assert.True(granted.HasValue);
+        await using var wrong = CreateHost(namespaceSuffix: "-drift");
+        using var wrongClient = CreateClient(wrong);
+        await Check(wrongClient, HttpStatusCode.OK);
+        var drifted = await redis.StringGetAsync(driftedKey);
+        Assert.True(drifted.HasValue);
+
+        await ChangeUser(_first, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.Forbidden);
+        var revoked = await redis.StringGetAsync(matchingKey);
+        Assert.True(revoked.HasValue);
+        Assert.NotEqual(granted, revoked);
+
+        await using var scope = _first.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var rows = db.Set<OutboxMessage>().AsNoTracking();
+        var pending = await rows.ToArrayAsync(token);
+        Assert.Equal(2, pending.Length);
+        Assert.All(pending, row =>
+        {
+            Assert.Equal(0, row.AttemptCount);
+            Assert.Null(row.LeaseOwner);
+            Assert.Null(row.ProcessedAtUtc);
+            Assert.Null(row.DeadLetteredAtUtc);
+        });
+
+        var logs = new PermissionOutboxLogs();
+        await using (var driftedWorker = CreateHost(outboxEnabled: true, outboxLogs: logs, namespaceSuffix: "-drift"))
+        {
+            using var driftedClient = CreateClient(driftedWorker);
+            await WaitForRows(row => row.DeadLetteredAtUtc is not null);
+            Assert.All(await rows.ToArrayAsync(token), row =>
+            {
+                Assert.Equal(OutboxFailureCode.Rejected, row.LastFailureCode);
+                Assert.Equal(1, row.AttemptCount);
+                Assert.Null(row.ProcessedAtUtc);
+                Assert.Null(row.LeaseOwner);
+            });
+            Assert.Equal(revoked, await redis.StringGetAsync(matchingKey));
+            Assert.Equal(drifted, await redis.StringGetAsync(driftedKey));
+        }
+
+        Assert.Equal(2, logs.Entries.Count);
+        foreach (var entry in logs.Entries)
+        {
+            Assert.Equal(nameof(OutboxDispatcher), entry.Category);
+            Assert.Null(entry.Exception);
+            Assert.Equal(new[] { "Diagnostic", "MessageId", "FailureCode", "{OriginalFormat}" },
+                entry.Properties.Select(property => property.Key));
+            Assert.Contains(entry.Properties, property => property.Key == "FailureCode" &&
+                Equals(property.Value, OutboxFailureCode.Rejected));
+            var privateValues = new[] { _instance, _userId.ToString(), _userId.ToString("N"), RedisEndpoint, SqlEndpoint }
+                .Concat(pending.Select(row => JsonSerializer.Deserialize<PermissionInvalidationV1>(row.Payload)!.Destination));
+            Assert.DoesNotContain(privateValues, value => entry.Message.Contains(value, StringComparison.OrdinalIgnoreCase));
+        }
+
+        await using var matchingWorker = CreateHost(outboxEnabled: true);
+        using var matchingClient = CreateClient(matchingWorker);
+        var replay = scope.ServiceProvider.GetRequiredService<IOutboxReplay>();
+        foreach (var row in pending)
+            Assert.True(await replay.ReplayAsync(row.Id, token));
+        await WaitForRows(row => row.ProcessedAtUtc is not null);
+        foreach (var row in pending)
+        {
+            var processed = await rows.SingleAsync(candidate => candidate.Id == row.Id, token);
+            Assert.Equal(row.Payload, processed.Payload);
+            Assert.Equal(1, processed.AttemptCount);
+            Assert.Null(processed.LastFailureCode);
+        }
+        Assert.False(await redis.KeyExistsAsync(matchingKey));
+        Assert.Equal(drifted, await redis.StringGetAsync(driftedKey));
+        await Check(_client, HttpStatusCode.Forbidden);
+        await Check(matchingClient, HttpStatusCode.Forbidden);
+        Assert.False(await db.Set<OutboxConsumerReceipt>().AnyAsync(token));
+        Assert.False(await db.Set<PasswordChangedDemoEffect>().AnyAsync(token));
+
+        async Task WaitForRows(Func<OutboxMessage, bool> ready)
+        {
+            while ((await rows.ToArrayAsync(token)).Count(ready) != pending.Length)
+                await Task.Delay(30, token);
         }
     }
 
@@ -944,7 +1058,7 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
     private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30,
         bool useTokenClaim = false, int? retryDelayMs = null, int? sqlCommandTimeout = null,
         bool outboxEnabled = false, PermissionOutboxLogs? outboxLogs = null,
-        int? minimumRetryDelayMs = null, int redisAsyncTimeoutMs = 500)
+        int? minimumRetryDelayMs = null, int redisAsyncTimeoutMs = 500, string namespaceSuffix = "")
     {
         var sql = new SqlConnectionStringBuilder(SqlEndpoint)
         {
@@ -963,7 +1077,7 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
             ["SiteSettings:UseTokenClaim"] = useTokenClaim.ToString(),
             ["SiteSettings:RedisSettings:IsEnabled"] = "true",
             ["SiteSettings:RedisSettings:Connection"] = redis.ToString(includePassword: true),
-            ["SiteSettings:RedisSettings:InstanceName"] = $"{_instance}-{ttlSeconds}",
+            ["SiteSettings:RedisSettings:InstanceName"] = $"{_instance}-{ttlSeconds}{namespaceSuffix}",
             ["SiteSettings:PermissionCache:IsEnabled"] = cacheEnabled.ToString(),
             ["SiteSettings:OutboxDispatcher:IsEnabled"] = outboxEnabled.ToString(),
             ["SiteSettings:PermissionCache:AbsoluteTtlSeconds"] = ttlSeconds.ToString()
@@ -1075,17 +1189,22 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
 
     private sealed class PermissionOutboxLogs
     {
-        public ConcurrentQueue<(string Category, string Message, Exception? Exception)> Entries { get; } = new();
+        public ConcurrentQueue<LogEntry> Entries { get; } = new();
+
+        public sealed record LogEntry(string Category, string Message, Exception? Exception,
+            KeyValuePair<string, object?>[] Properties);
 
         public ILogger<T> For<T>() => new CapturingLogger<T>(Entries);
 
-        private sealed class CapturingLogger<T>(ConcurrentQueue<(string, string, Exception?)> entries) : ILogger<T>
+        private sealed class CapturingLogger<T>(ConcurrentQueue<LogEntry> entries) : ILogger<T>
         {
             public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
             public bool IsEnabled(LogLevel logLevel) => true;
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-                Func<TState, Exception?, string> formatter) => entries.Enqueue((typeof(T).Name, formatter(state, exception), exception));
+                Func<TState, Exception?, string> formatter) => entries.Enqueue(new(typeof(T).Name,
+                    formatter(state, exception), exception, state is IEnumerable<KeyValuePair<string, object?>> properties
+                        ? properties.ToArray() : []));
         }
     }
 

@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Application.Abstractions;
 using Application.Accounts.ChangePassword;
@@ -22,7 +24,9 @@ using Xunit;
 
 namespace Api.IntegrationTests;
 
-public sealed class OutboxDispatcherTests
+// The expired-owner scenario listens to the process-wide outbox meter.
+[Collection(nameof(DisposableRedisCollection))]
+public sealed class OutboxDispatcherTests(ITestOutputHelper output)
 {
     private static readonly OutboxPolicy Policy = new()
     {
@@ -356,6 +360,126 @@ public sealed class OutboxDispatcherTests
         });
 
     [PersistenceSqlServerFact]
+    public Task Slow_delivery_past_lease_expiry_cannot_acknowledge_after_replacement() =>
+        WithDatabase(async (connection, database, clock) =>
+        {
+            var message = Message(clock);
+            await Seed(database, message);
+            var entered = Signal();
+            var release = Signal();
+            var oldTransport = new RecordingTransport(new(), async (_, _) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                return null;
+            });
+            var leaseLost = Signal();
+            using var meter = new MeterListener
+            {
+                InstrumentPublished = (instrument, listener) =>
+                {
+                    if (instrument.Meter.Name == OutboxDispatcher.MeterName && instrument.Name == "outbox.lost_leases")
+                        listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            meter.SetMeasurementEventCallback<long>((_, value, _, _) =>
+            {
+                if (value > 0)
+                    leaseLost.TrySetResult();
+            });
+            meter.Start();
+
+            var replacementTransport = new LocalOutboxTransport();
+            using var first = BuildWorker(connection, clock, oldTransport);
+            using var replacement = BuildWorker(connection, clock, replacementTransport);
+            await first.StartAsync();
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var leased = Assert.Single(await Read(database));
+                Assert.NotNull(leased.LeaseOwner);
+                Assert.NotNull(leased.LeaseExpiresAtUtc);
+                clock.Advance(leased.LeaseExpiresAtUtc.Value - clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+                await replacement.StartAsync();
+                await Eventually(async () => (await Read(database)).Single().ProcessedAtUtc is not null);
+                var acknowledged = Assert.Single(await Read(database));
+                Assert.Equal(1, acknowledged.AttemptCount);
+                Assert.Null(acknowledged.LeaseOwner);
+                Assert.Equal(message.Id, Assert.Single(replacementTransport.Snapshot()));
+
+                release.TrySetResult();
+                await leaseLost.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var final = Assert.Single(await Read(database));
+                Assert.Equal(acknowledged.ProcessedAtUtc, final.ProcessedAtUtc);
+                Assert.Equal(acknowledged.AttemptCount, final.AttemptCount);
+                Assert.Equal(message.Id, Assert.Single(oldTransport.Deliveries));
+                await AssertOneEffect(database, message.Id);
+            }
+            finally
+            {
+                release.TrySetResult();
+                await first.StopAsync();
+                await replacement.StopAsync();
+            }
+        });
+
+    [PersistenceSqlServerFact]
+    public Task Delivery_deadline_schedules_retry_that_survives_worker_restart() =>
+        WithDatabase(async (connection, database, clock) =>
+        {
+            var message = Message(clock);
+            await Seed(database, message);
+            var transport = new RecordingTransport(new(), async (_, token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return null;
+            });
+            var timeoutPolicy = Policy with { DeliveryTimeout = TimeSpan.FromMilliseconds(500) };
+            using var first = BuildWorker(connection, clock, transport, policy: timeoutPolicy);
+            await first.StartAsync();
+            try
+            {
+                await Eventually(async () => (await Read(database)).Single().AttemptCount == 1);
+            }
+            finally
+            {
+                await first.StopAsync();
+            }
+
+            var failed = Assert.Single(await Read(database));
+            Assert.Equal(message.Id, Assert.Single(transport.Deliveries));
+            Assert.Equal(OutboxFailureCode.DeliveryFailed, failed.LastFailureCode);
+            Assert.Null(failed.LeaseOwner);
+            Assert.Null(failed.ProcessedAtUtc);
+            Assert.Null(failed.DeadLetteredAtUtc);
+            Assert.True(failed.NextAttemptAtUtc > clock.GetUtcNow());
+            await using (var db = Context(database))
+            {
+                Assert.False(await db.Set<OutboxConsumerReceipt>().AnyAsync());
+                Assert.False(await db.Set<PasswordChangedDemoEffect>().AnyAsync());
+                Assert.Empty((await new OutboxStore(db, clock, Policy).ClaimAsync(default)).Messages);
+            }
+
+            clock.Advance(failed.NextAttemptAtUtc - clock.GetUtcNow());
+            var replacementTransport = new LocalOutboxTransport();
+            using var replacement = BuildWorker(connection, clock, replacementTransport);
+            await replacement.StartAsync();
+            try
+            {
+                await Eventually(async () => (await Read(database)).Single().ProcessedAtUtc is not null);
+                var recovered = Assert.Single(await Read(database));
+                Assert.Equal(2, recovered.AttemptCount);
+                Assert.Null(recovered.LastFailureCode);
+                Assert.Equal(message.Id, Assert.Single(replacementTransport.Snapshot()));
+                await AssertOneEffect(database, message.Id);
+            }
+            finally
+            {
+                await replacement.StopAsync();
+            }
+        });
+
+    [PersistenceSqlServerFact]
     public Task Upgrade_preserves_pending_rows_and_retention_keeps_poison_and_receipts() =>
         WithDatabase(async (connection, database, clock) =>
         {
@@ -379,8 +503,8 @@ public sealed class OutboxDispatcherTests
             await Seed(database, aged, recent, poison, queued);
             await using (var db = Context(database))
             {
-                db.Add(new OutboxConsumerReceipt(aged.Id, PasswordChangedOutboxHandler.ConsumerName));
-                await db.SaveChangesAsync();
+                var handler = new PasswordChangedOutboxHandler(db, new LocalOutboxTransport());
+                Assert.Null(await handler.HandleAsync(aged, TestContext.Current.CancellationToken));
             }
 
             using var worker = BuildWorker(connection, clock, new LocalOutboxTransport());
@@ -394,11 +518,94 @@ public sealed class OutboxDispatcherTests
                 Assert.Contains(queued.Id, remaining);
                 await using var db = Context(database);
                 Assert.True(await db.Set<OutboxConsumerReceipt>().AnyAsync(row => row.MessageId == aged.Id));
+                var handler = new PasswordChangedOutboxHandler(db, new LocalOutboxTransport());
+                // Simulate the original ID arriving from a retained source after the producer pruned it.
+                Assert.Null(await handler.HandleAsync(aged, TestContext.Current.CancellationToken));
+                await AssertOneEffect(database, aged.Id);
             }
             finally
             {
                 await worker.StopAsync();
             }
+        });
+
+    [PersistenceSqlServerTheory]
+    [InlineData(256)]
+    [InlineData(4096)]
+    public Task Measure_backlog_sampling_and_batched_retention(int size) =>
+        WithDatabase(async (_, database, clock) =>
+        {
+            var token = TestContext.Current.CancellationToken;
+            var retentionPolicy = new OutboxPolicy();
+            var now = clock.GetUtcNow();
+            var oldest = now - TimeSpan.FromMinutes(10);
+            var processedAt = now - retentionPolicy.ProcessedRetention - TimeSpan.FromDays(1);
+            await using var db = Context(database);
+            var messages = db.Set<OutboxMessage>();
+            var receipts = db.Set<OutboxConsumerReceipt>();
+            var effects = db.Set<PasswordChangedDemoEffect>();
+            for (var offset = 0; offset < size; offset += retentionPolicy.RetentionBatchSize)
+            {
+                for (var index = offset; index < offset + retentionPolicy.RetentionBatchSize; index++)
+                {
+                    var queued = PermissionInvalidationV1.Create(
+                        new string('A', 64), Guid.NewGuid(), oldest + TimeSpan.FromMilliseconds(index));
+                    if (index % 2 == 0)
+                        queued.NextAttemptAtUtc = now + TimeSpan.FromMinutes(1);
+                    else
+                    {
+                        queued.LeaseOwner = Guid.NewGuid();
+                        queued.LeaseExpiresAtUtc = now + retentionPolicy.LeaseDuration;
+                    }
+                    messages.Add(queued);
+
+                    var processed = Message(clock);
+                    processed.ProcessedAtUtc = processedAt;
+                    processed.AttemptCount = 1;
+                    messages.Add(processed);
+                    receipts.Add(new OutboxConsumerReceipt(processed.Id, PasswordChangedOutboxHandler.ConsumerName));
+                    effects.Add(new PasswordChangedDemoEffect { MessageId = processed.Id, OccurredAtUtc = now });
+                }
+                await db.SaveChangesAsync(token);
+                db.ChangeTracker.Clear();
+            }
+
+            var store = new OutboxStore(db, clock, retentionPolicy);
+            var expected = new OutboxBacklog(size, oldest);
+            Assert.Equal(expected, await store.ReadBacklogAsync(token));
+            var samples = new double[21];
+            for (var index = 0; index < samples.Length; index++)
+            {
+                var started = Stopwatch.GetTimestamp();
+                var backlog = await store.ReadBacklogAsync(token);
+                samples[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                Assert.Equal(expected, backlog);
+            }
+            Array.Sort(samples);
+
+            var queuedPayloadBytes = await messages.Where(row => row.ProcessedAtUtc == null)
+                .SumAsync(row => (long)(EF.Functions.DataLength(row.Payload) ?? 0), token);
+            var processedPayloadBytes = await messages.Where(row => row.ProcessedAtUtc != null)
+                .SumAsync(row => (long)(EF.Functions.DataLength(row.Payload) ?? 0), token);
+            var receiptValueBytes = await receipts.SumAsync(
+                row => 16L + EF.Functions.DataLength(row.ConsumerName), token);
+            var pruneStarted = Stopwatch.GetTimestamp();
+            var batches = size / retentionPolicy.RetentionBatchSize;
+            for (var index = 0; index < batches; index++)
+                Assert.Equal(retentionPolicy.RetentionBatchSize, await store.PruneAsync(token));
+            var pruneMs = Stopwatch.GetElapsedTime(pruneStarted).TotalMilliseconds;
+            Assert.Equal(0, await store.PruneAsync(token));
+            Assert.Equal(expected, await store.ReadBacklogAsync(token));
+            Assert.Equal(size, await messages.CountAsync(token));
+            Assert.Equal(size, await receipts.CountAsync(token));
+            Assert.Equal(size, await effects.CountAsync(token));
+
+            // bigint identity (8), uniqueidentifier (16) and datetimeoffset(7) (10).
+            var effectValueBytes = size * 34L;
+            output.WriteLine(FormattableString.Invariant(
+                $"17G5 rows per cohort={size}; sample p50={samples[10]:F3} ms, p95={samples[19]:F3} ms; prune {batches} batches={pruneMs:F3} ms."));
+            output.WriteLine(FormattableString.Invariant(
+                $"17G5 SQL payload bytes: queued={queuedPayloadBytes}, processed={processedPayloadBytes}; retained value bytes: receipts={receiptValueBytes}, demo effects={effectValueBytes}."));
         });
 
     private static async Task WithDatabase(Func<string, DbContextOptions<ApplicationDbContext>, ManualClock, Task> test)
@@ -423,12 +630,12 @@ public sealed class OutboxDispatcherTests
     }
 
     private static IHost BuildWorker(string connection, ManualClock clock, ILocalOutboxTransport transport,
-        IInterceptor? interceptor = null, TaskCompletionSource? beforeAcknowledgement = null)
+        IInterceptor? interceptor = null, TaskCompletionSource? beforeAcknowledgement = null, OutboxPolicy? policy = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<TimeProvider>(clock);
-        builder.Services.AddSingleton(Policy);
+        builder.Services.AddSingleton(policy ?? Policy);
         builder.Services.AddSingleton(Mock.Of<ICurrentUser>());
         builder.Services.AddSingleton(Mock.Of<IDomainEventPublisher>());
         builder.Services.AddSingleton(transport);
