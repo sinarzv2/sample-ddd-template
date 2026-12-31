@@ -318,6 +318,12 @@ namespace Common.Resources.Messages {
             }
         }
 
+        public static string PermissionCacheReadFailed {
+            get {
+                return ResourceManager.GetString("PermissionCacheReadFailed", resourceCulture);
+            }
+        }
+
         public static string PermissionCacheLifetimeOutOfRange {
             get {
                 return ResourceManager.GetString("PermissionCacheLifetimeOutOfRange", resourceCulture);

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Infrastructure.Permissions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,7 +27,9 @@ public sealed class PermissionCacheScriptTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _keys = new PermissionCacheKeys(_instance, "Api", "Testing").ScriptKeys(_userId, ClaimType);
-        _redis = await ConnectionMultiplexer.ConnectAsync(RedisOptions);
+        var options = RedisOptions;
+        options.AllowAdmin = true;
+        _redis = await ConnectionMultiplexer.ConnectAsync(options);
     }
 
     public async ValueTask DisposeAsync()
@@ -125,6 +128,69 @@ public sealed class PermissionCacheScriptTests : IAsyncLifetime
         snapshot = await cache.GetAsync(_userId, ClaimType, _ => throw new InvalidOperationException("Expected a cache hit."),
             TestContext.Current.CancellationToken);
         Assert.Equal(expected, Assert.IsType<Application.Abstractions.PermissionSnapshot>(snapshot).Values);
+    }
+
+    [PermissionScriptFact]
+    public async Task Publication_deadline_rejects_an_exact_owner_with_a_live_lease()
+    {
+        var owner = await AcquireLease();
+        Assert.True(await Db.KeyExpireAsync(_keys[3], TimeSpan.FromSeconds(2)));
+        Assert.Equal(0, (long)await Db.ScriptEvaluateAsync(PublishScript, _keys,
+            [owner, Payload, EntryTtlMs, LeaseTtlMs, 3_000]));
+        Assert.False(await Db.KeyExistsAsync(_keys[2]));
+        Assert.False(await Db.KeyExistsAsync(_keys[3]));
+        Assert.True(await Publish(await AcquireLease()) > 0);
+    }
+
+    [PermissionScriptFact]
+    public async Task Stalled_lookup_and_publish_share_one_deadline_and_recover()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var cache = new RedisPermissionCache(RedisOptions, _instance, "Api", "Testing",
+            TimeSpan.FromSeconds(1), NullLogger<RedisPermissionCache>.Instance);
+        Assert.NotNull(await cache.GetAsync(_userId, ClaimType, _ => Task.FromResult<string[]?>(["warmup"]), token));
+        await Db.KeyDeleteAsync(_keys);
+
+        var started = Stopwatch.StartNew();
+        var refillStarted = TimeSpan.Zero;
+        await Db.ExecuteAsync("CLIENT", "PAUSE", 500, "ALL");
+        var snapshot = await cache.GetAsync(_userId, ClaimType, async _ =>
+        {
+            refillStarted = started.Elapsed;
+            await Db.ExecuteAsync("CLIENT", "PAUSE", 800, "ALL");
+            return ["abandoned"];
+        }, token);
+
+        Assert.Null(snapshot);
+        Assert.InRange(refillStarted.TotalMilliseconds, 350, 1000);
+        Assert.InRange(started.Elapsed.TotalMilliseconds, 900, 1450);
+        await Db.PingAsync();
+        Assert.False(await Db.KeyExistsAsync(_keys[2]));
+
+        snapshot = await cache.GetAsync(_userId, ClaimType, _ => Task.FromResult<string[]?>(["fresh"]), token);
+        Assert.Equal(["fresh"], Assert.IsType<Application.Abstractions.PermissionSnapshot>(snapshot).Values);
+        Assert.InRange((await Db.KeyTimeToLiveAsync(_keys[2]))!.Value.TotalMilliseconds, 1, 1000);
+    }
+
+    [PermissionScriptFact]
+    public async Task A_canceled_refill_cannot_publish_even_if_its_loader_completes()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        await using var cache = new RedisPermissionCache(RedisOptions, _instance, "Api", "Testing",
+            TimeSpan.FromSeconds(2), NullLogger<RedisPermissionCache>.Instance);
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cache.GetAsync(_userId, ClaimType, async _ =>
+            {
+                await cancellation.CancelAsync();
+                return ["abandoned"];
+            }, cancellation.Token));
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.False(await Db.KeyExistsAsync(_keys[2]));
+
+        Assert.True(await cache.InvalidateUsersAfterCommitAsync([_userId]));
+        var snapshot = await cache.GetAsync(_userId, ClaimType, _ => Task.FromResult<string[]?>(["fresh"]), token);
+        Assert.Equal(["fresh"], Assert.IsType<Application.Abstractions.PermissionSnapshot>(snapshot).Values);
     }
 
     private async Task<RedisResult[]> Lookup() => (RedisResult[])(await Db.ScriptEvaluateAsync(LookupScript, _keys,

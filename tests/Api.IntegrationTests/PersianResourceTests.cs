@@ -84,7 +84,7 @@ public sealed class PersianResourceTests
                         nameof(Diagnostics.BootstrapRoleCreationFailed) or nameof(Diagnostics.StoredNameInvalid) or
                         nameof(Diagnostics.StoredDiscountCouponDateHasTime) or nameof(Diagnostics.ArgumentEmptyWithDetail) or
                         nameof(Diagnostics.PermissionCacheScriptMissing) or nameof(Diagnostics.PermissionCacheTtlInvalid) or
-                        nameof(Diagnostics.PermissionCacheLifetimeOutOfRange)) => 1,
+                        nameof(Diagnostics.PermissionCacheLifetimeOutOfRange) or nameof(Diagnostics.PermissionCacheReadFailed)) => 1,
                     _ => 0
                 };
                 Assert.Equal(arity, CompositeFormat.Parse(value).MinimumArgumentCount);

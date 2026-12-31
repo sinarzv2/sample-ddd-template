@@ -257,7 +257,8 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
         var reader = new Mock<IPermissionReader>(MockBehavior.Strict);
-        reader.SetupSequence(service => service.ReadAsync(userId, PermissionClaim.Type, token))
+        reader.SetupSequence(service => service.ReadAsync(userId, PermissionClaim.Type,
+                It.Is<CancellationToken>(readToken => readToken.CanBeCanceled)))
             .ReturnsAsync([new ClaimDto { ClaimType = PermissionClaim.Type, ClaimValue = permission }])
             .ReturnsAsync([])
             .ReturnsAsync([new ClaimDto { ClaimType = PermissionClaim.Type, ClaimValue = permission }])
@@ -283,7 +284,8 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         Assert.True(await application.HasPermissionAsync(userId, permission, false, token));
         var bypassed = await legacy.GetAsync(userId, PermissionClaim.Type, false, token);
         Assert.Empty(Assert.IsType<PermissionSnapshot>(bypassed).Values);
-        reader.Verify(service => service.ReadAsync(userId, PermissionClaim.Type, token), Times.Exactly(4));
+        reader.Verify(service => service.ReadAsync(userId, PermissionClaim.Type,
+            It.Is<CancellationToken>(readToken => readToken.CanBeCanceled)), Times.Exactly(4));
     }
 
     [Fact]

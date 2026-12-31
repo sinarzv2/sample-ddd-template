@@ -60,7 +60,9 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
         if (minRetryDelayMs <= 0 || maxRetryDelayMs < minRetryDelayMs)
             throw new ArgumentException(Diagnostics.PermissionCacheRetryDelaysInvalid);
 
-        _connection = new(() => ConnectionMultiplexer.ConnectAsync(redis));
+        var options = redis.Clone();
+        options.BacklogPolicy = BacklogPolicy.FailFast;
+        _connection = new(() => ConnectionMultiplexer.ConnectAsync(options));
         _keys = new(instance, application, environment);
         Destination = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_keys.SharedGeneration.ToString())));
         _ttlMs = (long)ttl.TotalMilliseconds;
@@ -73,48 +75,62 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
     public async Task<PermissionSnapshot?> GetAsync(Guid userId, string claimType,
         Func<CancellationToken, Task<string[]?>> load, CancellationToken cancellationToken)
     {
-        var keys = _keys.ScriptKeys(userId, claimType);
         var wait = Stopwatch.StartNew();
         var budget = TimeSpan.FromMilliseconds(_leaseMs);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(budget);
+
+        var keys = _keys.ScriptKeys(userId, claimType);
         var retryCeilingMs = Math.Min(2L * _minRetryDelayMs, _maxRetryDelayMs);
         var retry = false;
-        var finalWait = false;
+
+        void CheckDeadline()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            deadline.Token.ThrowIfCancellationRequested();
+            if (wait.Elapsed >= budget)
+                throw new OperationCanceledException(deadline.Token);
+        }
 
         try
         {
-            var db = (await _connection.Value.WaitAsync(cancellationToken)).GetDatabase();
-            do
+            CheckDeadline();
+            var db = (await WaitForRedis(_connection.Value, deadline.Token)).GetDatabase();
+            while (true)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                CheckDeadline();
                 if (retry)
                     Retries.Add(1);
                 retry = true;
                 var started = Stopwatch.GetTimestamp();
-                var result = (RedisResult[])(await db.ScriptEvaluateAsync(LookupScript, keys,
-                    new RedisValue[] { Guid.NewGuid().ToString("N"), _leaseMs, 2 * _ttlMs }))!;
+                var result = (RedisResult[])(await WaitForRedis(db.ScriptEvaluateAsync(LookupScript, keys,
+                    [Guid.NewGuid().ToString("N"), _leaseMs, 2 * _ttlMs]), deadline.Token))!;
+                var lookupObserved = wait.Elapsed;
+                CheckDeadline();
                 switch ((string?)result[0])
                 {
                     case "hit":
                         var values = JsonSerializer.Deserialize<string[]>((string)result[1]!)
                             ?? throw new JsonException(Diagnostics.CachedPermissionSetMissing);
+                        CheckDeadline();
                         return Unexpired(values, started, (long)result[2]);
                     case "load":
                         var owner = (string)result[1]!;
-                        string[]? loaded = null;
-                        long remaining;
-                        try
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            SqlRefills.Add(1);
-                            loaded = await load(cancellationToken);
-                        }
-                        finally
-                        {
-                            started = Stopwatch.GetTimestamp();
-                            remaining = await Publish(db, keys, owner, loaded);
-                        }
+                        // Let the scoped EF read unwind before fallback can reuse the DbContext.
+                        SqlRefills.Add(1);
+                        var loaded = await load(deadline.Token);
+                        CheckDeadline();
 
-                        if (loaded is null || remaining < 0)
+                        // The lease started before the response was observed. A PTTL floor
+                        // rejects queued publications beyond the deadline without clock sync.
+                        var minimumLeaseRemaining = _leaseMs - (long)(budget - lookupObserved).TotalMilliseconds + 1;
+                        var payload = loaded is null ? "" : JsonSerializer.Serialize(loaded);
+                        CheckDeadline();
+                        started = Stopwatch.GetTimestamp();
+                        var remaining = (long)await WaitForRedis(db.ScriptEvaluateAsync(PublishScript, keys,
+                            [owner, payload, _ttlMs, _leaseMs, minimumLeaseRemaining]), deadline.Token);
+                        CheckDeadline();
+                        if (loaded is null)
                             return null;
                         if (remaining > 0)
                             return Unexpired(loaded, started, remaining);
@@ -122,19 +138,16 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
                         break;
                     default:
                         var remainingBudget = budget - wait.Elapsed;
-                        if (remainingBudget < TimeSpan.FromMilliseconds(1))
-                            break;
+                        if (remainingBudget <= TimeSpan.Zero)
+                            throw new OperationCanceledException(deadline.Token);
 
                         var lowerMs = Math.Max(_minRetryDelayMs, retryCeilingMs / 2);
                         var jitteredMs = Random.Shared.NextInt64(lowerMs, retryCeilingMs + 1);
                         var delay = TimeSpan.FromMilliseconds(jitteredMs);
-                        finalWait = delay >= remainingBudget;
-                        if (finalWait)
-                            delay = remainingBudget;
                         var waitStarted = Stopwatch.GetTimestamp();
                         try
                         {
-                            await Task.Delay(delay, cancellationToken);
+                            await Task.Delay(delay < remainingBudget ? delay : Timeout.InfiniteTimeSpan, deadline.Token);
                         }
                         finally
                         {
@@ -143,32 +156,40 @@ public sealed class RedisPermissionCache : IEffectivePermissionCache, IAsyncDisp
                         retryCeilingMs = Math.Min(retryCeilingMs * 2, _maxRetryDelayMs);
                         break;
                 }
-            } while (!finalWait && budget - wait.Elapsed >= TimeSpan.FromMilliseconds(1));
-
+            }
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested || wait.Elapsed >= budget)
+        {
             cancellationToken.ThrowIfCancellationRequested();
             TimeoutFallbacks.Add(1);
         }
         catch (Exception exception) when (exception is RedisException or RedisTimeoutException or JsonException)
         {
-            _logger.LogWarning("Permission cache read failed ({ExceptionType}).", exception.GetType().Name);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (exception is RedisTimeoutException)
+                TimeoutFallbacks.Add(1);
+            _logger.LogWarning("{Message}", string.Format(Diagnostics.PermissionCacheReadFailed, exception.GetType().Name));
+        }
+        finally
+        {
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
         return null;
     }
 
-    private async Task<long> Publish(IDatabase db, RedisKey[] keys, string owner, string[]? loaded)
+    private static async Task<T> WaitForRedis<T>(Task<T> pending, CancellationToken cancellationToken)
     {
         try
         {
-            return (long)await db.ScriptEvaluateAsync(PublishScript, keys, new RedisValue[]
-            {
-                owner, loaded is null ? "" : JsonSerializer.Serialize(loaded), _ttlMs, _leaseMs
-            });
+            return await pending.WaitAsync(cancellationToken);
         }
-        catch (Exception exception) when (exception is RedisException or RedisTimeoutException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning("Permission cache publication failed ({ExceptionType}).", exception.GetType().Name);
-            return -1;
+            // A late lookup can leave a short-lived lease. Publish still has to pass Lua's fences.
+            _ = pending.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
         }
     }
 

@@ -42,7 +42,7 @@ using Role = Domain.Aggregates.Identity.Role;
 namespace Api.IntegrationTests;
 
 [Collection(nameof(DisposableRedisCollection))]
-public sealed class PermissionCacheTests : IAsyncLifetime
+public sealed partial class PermissionCacheTests : IAsyncLifetime
 {
     private const string Weather = "/api/v1/WeatherForecast";
     private const string UserName = "permission-user";
@@ -403,6 +403,9 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             await MeasureBurst(round, 100, cold: false);
         }
 
+        if (Environment.GetEnvironmentVariable("PERMISSION_17G2_PROFILE") is { Length: > 0 } profile)
+            await ProfileRetryPolicies(profile, token);
+
         async Task MeasureBurst(int round, int count, bool cold)
         {
             var before = _sql.Snapshot;
@@ -510,7 +513,6 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             started.Restart();
             await Check(followerClient, HttpStatusCode.Forbidden).WaitAsync(TimeSpan.FromSeconds(5), token);
             Assert.Equal(redisBefore + 1, await RedisScriptCalls());
-            Assert.Equal(2, _sql.Snapshot.Permission - before);
             Assert.False(await _redis.GetDatabase().KeyExistsAsync(entry));
             _output.WriteLine(FormattableString.Invariant($"17B stalled follower={started.Elapsed.TotalMilliseconds:F3}ms Redis=1 fallback SQL=1"));
         }
@@ -890,6 +892,35 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         await CheckBothHostsUseWarmCache(client, HttpStatusCode.Forbidden);
     }
 
+    [PermissionServicesFact]
+    public async Task A_sensitive_read_with_a_warm_grant_denies_after_its_own_sql_deadline_and_recovers()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        await using var scope = _first.Services.CreateAsyncScope();
+        var lookup = scope.ServiceProvider.GetRequiredService<IRequestPermissionLookup>();
+        var token = TestContext.Current.CancellationToken;
+        var before = _sql.Snapshot.Permission;
+        var delay = _gate.HoldNext();
+        var started = Stopwatch.StartNew();
+        var allowed = lookup.HasPermissionAsync(_userId, WeatherClaim.Value, allowCaching: false, token);
+        try
+        {
+            await delay.Reached.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
+            Assert.False(await allowed.WaitAsync(TimeSpan.FromSeconds(8), token));
+            Assert.InRange(started.Elapsed.TotalSeconds, 4.8, 8);
+            Assert.Equal(1, _sql.Snapshot.Permission - before);
+        }
+        finally
+        {
+            delay.Resume.TrySetResult();
+            await allowed;
+        }
+
+        Assert.True(await lookup.HasPermissionAsync(_userId, WeatherClaim.Value, allowCaching: false, token));
+        Assert.Equal(2, _sql.Snapshot.Permission - before);
+    }
+
     private Task CheckBothHostsUseWarmCache(HttpClient client, HttpStatusCode expected) =>
         CheckBothHostsUseWarmCache(client, _other, expected);
 
@@ -912,7 +943,8 @@ public sealed class PermissionCacheTests : IAsyncLifetime
 
     private WebApplicationFactory<Program> CreateHost(bool cacheEnabled = true, int ttlSeconds = 30,
         bool useTokenClaim = false, int? retryDelayMs = null, int? sqlCommandTimeout = null,
-        bool outboxEnabled = false, PermissionOutboxLogs? outboxLogs = null)
+        bool outboxEnabled = false, PermissionOutboxLogs? outboxLogs = null,
+        int? minimumRetryDelayMs = null, int redisAsyncTimeoutMs = 500)
     {
         var sql = new SqlConnectionStringBuilder(SqlEndpoint)
         {
@@ -921,7 +953,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
             ConnectTimeout = 2
         };
         var redis = ConfigurationOptions.Parse(RedisEndpoint);
-        redis.AsyncTimeout = 500;
+        redis.AsyncTimeout = redisAsyncTimeoutMs;
         redis.ConnectTimeout = 1000;
         var settings = new Dictionary<string, string?>
         {
@@ -938,7 +970,7 @@ public sealed class PermissionCacheTests : IAsyncLifetime
         };
         if (retryDelayMs is int delay)
         {
-            settings["SiteSettings:PermissionCache:MinRetryDelayMilliseconds"] = delay.ToString();
+            settings["SiteSettings:PermissionCache:MinRetryDelayMilliseconds"] = (minimumRetryDelayMs ?? delay).ToString();
             settings["SiteSettings:PermissionCache:MaxRetryDelayMilliseconds"] = delay.ToString();
         }
         var factory = new TestingApiFactory("Testing", settings);

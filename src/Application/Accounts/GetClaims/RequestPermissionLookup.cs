@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Application.Abstractions;
 using Application.Abstractions.Messaging;
 using Application.Registration;
@@ -6,6 +7,8 @@ namespace Application.Accounts.GetClaims;
 
 public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplicationSelfAndInterfaceScopedService
 {
+    private static readonly TimeSpan SqlReadBudget = TimeSpan.FromSeconds(5);
+
     private readonly IQueryHandler<GetClaimsByTypeQuery, List<ClaimDto>> _claimsHandler;
     private readonly IEffectivePermissionCache? _cache;
     private readonly Dictionary<(Guid UserId, string ClaimType), Task<PermissionSnapshot?>> _lookups = new();
@@ -30,24 +33,28 @@ public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplica
     public async Task<PermissionSnapshot?> GetAsync(Guid userId, string claimType, bool allowCaching,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!allowCaching || _cache is null)
-            return await LoadFromDatabase(userId, claimType, cancellationToken);
+            return await LoadDirect(userId, claimType, cancellationToken);
 
         Task<PermissionSnapshot?> lookup;
+        var ownsLookup = false;
         lock (_lookups)
         {
             var key = (userId, claimType);
-            if (!_lookups.TryGetValue(key, out lookup!) ||
+            if (!_lookups.TryGetValue(key, out lookup!) || lookup.IsCanceled || lookup.IsFaulted ||
                 (lookup.IsCompletedSuccessfully && lookup.Result?.IsExpired == true))
             {
+                ownsLookup = true;
                 lookup = LoadCacheable(userId, claimType, cancellationToken);
                 _lookups[key] = lookup;
             }
         }
 
-        var snapshot = await lookup;
+        var snapshot = ownsLookup ? await lookup : await lookup.WaitAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         return snapshot?.IsExpired == true
-            ? await LoadFromDatabase(userId, claimType, cancellationToken)
+            ? await LoadDirect(userId, claimType, cancellationToken)
             : snapshot;
     }
 
@@ -59,7 +66,28 @@ public sealed class RequestPermissionLookup : IRequestPermissionLookup, IApplica
             return permissions?.Values;
         }, cancellationToken);
 
-        return snapshot ?? await LoadFromDatabase(userId, claimType, cancellationToken);
+        return snapshot ?? await LoadDirect(userId, claimType, cancellationToken);
+    }
+
+    private async Task<PermissionSnapshot?> LoadDirect(Guid userId, string claimType, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var elapsed = Stopwatch.StartNew();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(SqlReadBudget);
+        try
+        {
+            var snapshot = await LoadFromDatabase(userId, claimType, deadline.Token);
+            return deadline.IsCancellationRequested || elapsed.Elapsed >= SqlReadBudget ? null : snapshot;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
     }
 
     private async Task<PermissionSnapshot?> LoadFromDatabase(Guid userId, string claimType, CancellationToken cancellationToken)

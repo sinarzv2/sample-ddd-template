@@ -82,6 +82,9 @@
   <data name="LoginUrlInvalid" xml:space="preserve">
     <value>تنظیم SiteSettings:LoginUrl باید یک نشانی نسبی برای ورود باشد.</value>
   </data>
+  <data name="PermissionCacheReadFailed" xml:space="preserve">
+    <value>خواندن یا انتشار کش مجوز کامل نشد. نوع خطا {0} است.</value>
+  </data>
   <data name="PermissionCacheRedisRequired" xml:space="preserve">
     <value>کش مجوزها مستلزم فعال‌بودن SiteSettings:RedisSettings:IsEnabled است.</value>
   </data>
