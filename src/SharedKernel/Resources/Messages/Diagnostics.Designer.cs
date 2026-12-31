@@ -596,6 +596,9 @@ namespace Common.Resources.Messages {
         /// <summary>
         ///   Looks up a localized string similar to ذخیرهٔ تغییر مجوز و پیام ابطال به تراکنش پایگاه داده نیاز دارد.
         /// </summary>
+        public static string DurableDomainEventsRequireTransaction =>
+            ResourceManager.GetString("DurableDomainEventsRequireTransaction", resourceCulture);
+
         public static string PermissionOutboxRequiresTransaction =>
             ResourceManager.GetString("PermissionOutboxRequiresTransaction", resourceCulture);
 

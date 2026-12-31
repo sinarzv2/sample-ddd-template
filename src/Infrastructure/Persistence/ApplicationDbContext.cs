@@ -234,13 +234,28 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
                 staged.Add(Set<OutboxMessage>().Add(message));
         }
 
+        foreach (var message in CreateDomainOutboxMessages(events))
+        {
+            // PrepareSave has already rejected transactions outside this context's management.
+            if (Database.AutoTransactionBehavior == AutoTransactionBehavior.Never &&
+                Database.CurrentTransaction is null)
+            {
+                throw new InvalidOperationException(Diagnostics.DurableDomainEventsRequireTransaction);
+            }
+
+            staged.Add(Set<OutboxMessage>().Add(message));
+        }
+    }
+
+    private static IEnumerable<OutboxMessage> CreateDomainOutboxMessages(PendingEvent[] events)
+    {
         foreach (var (_, domainEvent, userId) in events)
         {
             if (domainEvent is not UserPasswordChangedEvent changed || userId is not { } id)
                 continue;
 
             var notification = new PasswordChangedV1(changed.EventId, new(id, changed.OccurredAtUtc));
-            staged.Add(Set<OutboxMessage>().Add(new OutboxMessage
+            yield return new OutboxMessage
             {
                 Id = notification.EventId,
                 Type = PasswordChangedV1.MessageType,
@@ -248,7 +263,7 @@ public class ApplicationDbContext : IdentityDbContext<IdentityUserRecord, Identi
                 Payload = JsonSerializer.Serialize(notification.Payload),
                 CreatedAtUtc = changed.OccurredAtUtc,
                 NextAttemptAtUtc = changed.OccurredAtUtc
-            }));
+            };
         }
     }
 

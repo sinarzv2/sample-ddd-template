@@ -39,12 +39,16 @@ internal sealed class PasswordChangedOutboxHandler(ApplicationDbContext db, ILoc
         if (await receipts.AnyAsync(cancellationToken))
             return null;
 
-        db.Add(new OutboxConsumerReceipt(message.Id, ConsumerName));
-        db.Add(new PasswordChangedDemoEffect { MessageId = message.Id, OccurredAtUtc = payload.OccurredAtUtc });
         try
         {
-            // EF commits both inserts together. Concurrent duplicates must lose to the receipt's primary key.
-            await db.SaveChangesAsync(cancellationToken);
+            // The receipt's primary key arbitrates concurrent deliveries in the same transaction as the effect.
+            await db.ExecuteInTransactionAsync(async () =>
+            {
+                db.Add(new OutboxConsumerReceipt(message.Id, ConsumerName));
+                db.Add(new PasswordChangedDemoEffect { MessageId = message.Id, OccurredAtUtc = payload.OccurredAtUtc });
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            }, saved => saved, cancellationToken);
         }
         catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
         {

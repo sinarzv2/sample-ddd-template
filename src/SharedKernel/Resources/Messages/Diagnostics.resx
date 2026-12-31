@@ -148,6 +148,9 @@
   <data name="DomainEventsRequireManagedTransaction" xml:space="preserve">
     <value>ذخیرهٔ تغییرات همراه با رویداد دامنه به تراکنشی تحت مدیریت ApplicationDbContext نیاز دارد.</value>
   </data>
+  <data name="DurableDomainEventsRequireTransaction" xml:space="preserve">
+    <value>ذخیرهٔ رویداد پایدار دامنه به تراکنش خودکار EF یا تراکنشی تحت مدیریت ApplicationDbContext نیاز دارد.</value>
+  </data>
   <data name="FirstNameInvalid" xml:space="preserve">
     <value>نام نامعتبر است.</value>
   </data>

@@ -1,20 +1,28 @@
+using System.Data.Common;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Application.Abstractions;
+using Application.Accounts.ChangePassword;
+using Common.Resources.Messages;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Provinces;
 using Domain.SeedWork;
 using Infrastructure.Core;
 using Infrastructure.Identity.Persistence;
+using Infrastructure.Permissions;
 using Infrastructure.Persistence;
 using Infrastructure.Persistence.Outbox;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
+using RedisOptions = StackExchange.Redis.ConfigurationOptions;
 
 namespace Api.IntegrationTests;
 
@@ -138,6 +146,65 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.Equal(notification.OccurredAtUtc, message.CreatedAtUtc);
     });
 
+    [PersistenceSqlServerTheory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task DeletedPasswordUserCannotLeaveAnOutboxRow(bool permissionCaching, bool useAsync) =>
+        WithDatabase(async options =>
+        {
+            await using var cache = CreatePermissionCache();
+            var publisher = new Mock<IDomainEventPublisher>();
+            await using var db = CreateContext(WithPermissionCaching(options, permissionCaching, cache), publisher.Object);
+            db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Never;
+            var record = NewRecord(NewUser());
+            record.SecurityStamp = "before";
+            db.Users.Add(record);
+            Assert.Equal(1, await db.SaveChangesAsync());
+
+            var source = record.DomainEventSource = record.ToDomain();
+            var notification = source.RaisePasswordChangedEvent();
+            record.SecurityStamp = "after";
+            await using (var deleter = CreateContext(options))
+            {
+                Assert.Equal(1, await deleter.Users.Where(user => user.Id == record.Id).ExecuteDeleteAsync());
+            }
+
+            var saveStarted = false;
+            db.SavingChanges += (_, _) => saveStarted = true;
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => SaveChanges(db, useAsync));
+            Assert.Equal(Diagnostics.DurableDomainEventsRequireTransaction, failure.Message);
+            Assert.False(saveStarted);
+
+            await using (var reader = CreateContext(options))
+            {
+                Assert.False(await reader.Users.AnyAsync(user => user.Id == record.Id));
+                Assert.Empty(await reader.Set<OutboxMessage>()
+                    .Where(row => row.Type == PasswordChangedV1.MessageType).ToListAsync());
+            }
+
+            Assert.Same(notification, Assert.Single(source.DomainEvents));
+            Assert.Empty(db.ChangeTracker.Entries<OutboxMessage>());
+
+            db.Database.AutoTransactionBehavior = AutoTransactionBehavior.WhenNeeded;
+            var concurrency = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(
+                () => SaveChanges(db, useAsync));
+            Assert.Same(record, Assert.Single(concurrency.Entries).Entity);
+            Assert.Same(notification, Assert.Single(source.DomainEvents));
+            Assert.Empty(db.ChangeTracker.Entries<OutboxMessage>());
+            publisher.Verify(p => p.PublishAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+
+            await using var check = CreateContext(options);
+            Assert.False(await check.Users.AnyAsync(user => user.Id == record.Id));
+            Assert.Empty(await check.Set<OutboxMessage>().ToListAsync());
+        });
+
+    private static async Task<int> SaveChanges(ApplicationDbContext db, bool useAsync) =>
+        useAsync ? await db.SaveChangesAsync(acceptAllChangesOnSuccess: false)
+            : db.SaveChanges(acceptAllChangesOnSuccess: false);
+
     [PersistenceSqlServerFact]
     public Task FailedHandlerLeavesCommittedWriteSuccessfulAndIsNotRetried() => WithDatabase(async options =>
     {
@@ -169,18 +236,26 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.Single(await check.Users.ToListAsync());
     });
 
-    [PersistenceSqlServerFact]
-    public Task ExplicitTransactionPublishesAfterCommitAndDiscardsOnRollback() => WithDatabase(async options =>
+    [PersistenceSqlServerTheory]
+    [InlineData(AutoTransactionBehavior.WhenNeeded, false)]
+    [InlineData(AutoTransactionBehavior.Never, false)]
+    [InlineData(AutoTransactionBehavior.Never, true)]
+    public Task ExplicitTransactionPublishesAfterCommitAndDiscardsOnRollback(
+        AutoTransactionBehavior automaticTransactions, bool permissionCaching) => WithDatabase(async options =>
     {
         var publisher = new Mock<IDomainEventPublisher>();
-        await using var db = CreateContext(options, publisher.Object);
+        await using var cache = CreatePermissionCache();
+        await using var db = CreateContext(WithPermissionCaching(options, permissionCaching, cache), publisher.Object);
+        db.Database.AutoTransactionBehavior = automaticTransactions;
         var rolledBack = NewUser();
         var rolledBackView = rolledBack.DomainEvents;
         var discarded = rolledBack.RaisePasswordChangedEvent();
         await db.ExecuteInTransactionAsync(async () =>
         {
-            db.Users.Add(NewRecord(rolledBack));
-            await db.SaveChangesAsync();
+            var rolledBackRecord = NewRecord(rolledBack);
+            db.Users.Add(rolledBackRecord);
+            Assert.Equal(1, await db.SaveChangesAsync(acceptAllChangesOnSuccess: false));
+            Assert.Equal(EntityState.Added, db.Entry(rolledBackRecord).State);
             return false;
         }, commit => commit, CancellationToken.None);
         Assert.Empty(rolledBackView);
@@ -194,6 +269,14 @@ public sealed class ApplicationDbContextPersistenceTests
         var committedView = committed.DomainEvents;
         var published = committed.RaisePasswordChangedEvent();
         var record = NewRecord(committed);
+        db.Users.Add(record);
+        if (automaticTransactions == AutoTransactionBehavior.Never)
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+            Assert.Equal(Diagnostics.DurableDomainEventsRequireTransaction, failure.Message);
+            Assert.Same(published, Assert.Single(committedView));
+        }
+
         string? nameAtPublication = null;
         publisher.Setup(p => p.PublishAsync(published, CancellationToken.None)).Returns(async () =>
         {
@@ -203,9 +286,9 @@ public sealed class ApplicationDbContextPersistenceTests
         });
         Assert.True(await db.ExecuteInTransactionAsync(async () =>
         {
-            db.Users.Add(record);
             Assert.Equal(1, db.SaveChanges(acceptAllChangesOnSuccess: false));
             Assert.Equal(EntityState.Added, db.Entry(record).State);
+            Assert.Empty(db.ChangeTracker.Entries<OutboxMessage>());
             db.ChangeTracker.AcceptAllChanges();
             record.UserName = "updated-user";
             await db.SaveChangesAsync();
@@ -223,6 +306,42 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.Equal(record.Id, (await check.Users.SingleAsync()).Id);
         Assert.Equal(published.EventId, await check.Set<OutboxMessage>().Select(row => row.Id).SingleAsync());
     });
+
+    [PersistenceSqlServerFact]
+    public Task PasswordConsumerCommitsReceiptAndEffectTogetherWithAutomaticTransactionsDisabled() =>
+        WithDatabase(async options =>
+        {
+            var commitFailure = new RejectFirstCommit();
+            var writerOptions = new DbContextOptionsBuilder(options).AddInterceptors(commitFailure).Options;
+            await using var db = CreateContext(writerOptions);
+            db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Never;
+            var handler = new PasswordChangedOutboxHandler(db, new LocalOutboxTransport());
+            var occurredAt = DateTimeOffset.UtcNow;
+            var message = new OutboxMessage
+            {
+                Id = Guid.NewGuid(),
+                Payload = JsonSerializer.Serialize(new PasswordChangedV1.Body(Guid.NewGuid(), occurredAt))
+            };
+
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => handler.HandleAsync(message, CancellationToken.None));
+            Assert.Same(commitFailure.Failure, failure);
+            await using (var reader = CreateContext(options))
+            {
+                Assert.Empty(await reader.Set<OutboxConsumerReceipt>().ToListAsync());
+                Assert.Empty(await reader.Set<PasswordChangedDemoEffect>().ToListAsync());
+            }
+
+            Assert.Null(await handler.HandleAsync(message, CancellationToken.None));
+            Assert.Null(await handler.HandleAsync(message, CancellationToken.None));
+            await using var check = CreateContext(options);
+            var receipt = await check.Set<OutboxConsumerReceipt>().SingleAsync();
+            Assert.Equal(message.Id, receipt.MessageId);
+            Assert.Equal(PasswordChangedOutboxHandler.ConsumerName, receipt.ConsumerName);
+            var effect = await check.Set<PasswordChangedDemoEffect>().SingleAsync();
+            Assert.Equal(message.Id, effect.MessageId);
+            Assert.Equal(occurredAt, effect.OccurredAtUtc);
+        });
 
     [PersistenceSqlServerFact]
     public Task FailedOutboxInsertPreventsBusinessCommitAndCanBeRetriedAfterMigration() => WithDatabase(async options =>
@@ -279,6 +398,37 @@ public sealed class ApplicationDbContextPersistenceTests
         ILogger<ApplicationDbContext>? logger = null) =>
         new(options, Mock.Of<ICurrentUser>(), publisher ?? Mock.Of<IDomainEventPublisher>(), logger);
 
+    private static RedisPermissionCache CreatePermissionCache() =>
+        new(new RedisOptions(), "Persistence", "Api", "Testing", TimeSpan.FromSeconds(60),
+            NullLogger<RedisPermissionCache>.Instance);
+
+    private static DbContextOptions WithPermissionCaching(DbContextOptions options, bool enabled,
+        RedisPermissionCache cache)
+    {
+        if (!enabled)
+            return options;
+
+        var changes = new PermissionChangeInterceptor(cache, NullLogger<PermissionChangeInterceptor>.Instance);
+        return new DbContextOptionsBuilder(options).AddInterceptors(changes, new PermissionCommitInterceptor(changes))
+            .Options;
+    }
+
+    private sealed class RejectFirstCommit : DbTransactionInterceptor
+    {
+        private bool _rejected;
+        public InvalidOperationException Failure { get; } = new("Test failure before committing the receipt and effect.");
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (_rejected)
+                return ValueTask.FromResult(result);
+
+            _rejected = true;
+            throw Failure;
+        }
+    }
+
     private static User NewUser()
     {
         var result = User.Create("sample-user", "Sample_Test1", "sample@example.test",
@@ -333,5 +483,16 @@ public sealed class PersistenceSqlServerFactAttribute : FactAttribute
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionStringVariable)))
             Skip = $"Set {ConnectionStringVariable} to a disposable SQL Server connection string.";
+    }
+}
+
+public sealed class PersistenceSqlServerTheoryAttribute : TheoryAttribute
+{
+    public PersistenceSqlServerTheoryAttribute(
+        [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PersistenceSqlServerFactAttribute.ConnectionStringVariable)))
+            Skip = $"Set {PersistenceSqlServerFactAttribute.ConnectionStringVariable} to a disposable SQL Server connection string.";
     }
 }
