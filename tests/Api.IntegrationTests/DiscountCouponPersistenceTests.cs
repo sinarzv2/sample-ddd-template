@@ -52,6 +52,10 @@ public sealed class DiscountCouponPersistenceTests
         Assert.Same(first.ServiceProvider.GetRequiredService<TypeAdapterConfig>(), firstMapper.Config);
         Assert.Same(firstMapper.Config, secondMapper.Config);
         Assert.NotSame(TypeAdapterConfig.GlobalSettings, firstMapper.Config);
+
+        var repository = Assert.Single(first.ServiceProvider.GetServices<IDiscountCouponRepository>());
+        Assert.Same(repository, first.ServiceProvider.GetRequiredService<IDiscountCouponRepository>());
+        Assert.NotSame(repository, second.ServiceProvider.GetRequiredService<IDiscountCouponRepository>());
     }
 
     [CouponSqlServerFact]
@@ -299,6 +303,33 @@ public sealed class DiscountCouponPersistenceTests
         Assert.Equal(30, updated.DiscountPercent.Value);
         Assert.Equal(updatedFrom, updated.ValidDateFrom.Value);
         Assert.Equal(updatedTo, updated.ValidDateTo.Value);
+    });
+
+    [CouponSqlServerFact]
+    public Task Cancelled_unit_of_work_preserves_the_pending_aggregate_for_retry() => WithDatabase(async services =>
+    {
+        await using var writer = services.CreateAsyncScope();
+        await using var reader = services.CreateAsyncScope();
+        var repository = writer.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
+        var independentRepository = reader.ServiceProvider.GetRequiredService<IDiscountCouponRepository>();
+        var unit = writer.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var publisher = Mock.Get(writer.ServiceProvider.GetRequiredService<IDomainEventPublisher>());
+        var date = new DateTime(2026, 6, 1);
+        var coupon = DiscountCoupon.Create(25, date, date.AddDays(1), date).Data;
+        var token = TestContext.Current.CancellationToken;
+        await repository.AddAsync(coupon, token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            unit.SaveChangesAsync(new CancellationToken(canceled: true)));
+        Assert.Null(await independentRepository.FindByIdAsync(coupon.Id, token));
+        Assert.Empty(publisher.Invocations);
+        Assert.Same(coupon, await repository.FindByIdAsync(coupon.Id, token));
+
+        Assert.Equal(1, await unit.SaveChangesAsync(token));
+        Assert.Equal(coupon.Id, (await independentRepository.FindByIdAsync(coupon.Id, token))?.Id);
+        Assert.Equal(0, await unit.SaveChangesAsync(token));
+        var published = Assert.Single(publisher.Invocations);
+        Assert.Equal(new DiscountCouponCreatedEvent(coupon.Id), published.Arguments[0]);
     });
 
     [CouponSqlServerFact]
@@ -674,7 +705,7 @@ public sealed class DiscountCouponPersistenceTests
     }
 }
 
-public sealed class CouponSqlServerFactAttribute : FactAttribute
+public sealed class CouponSqlServerFactAttribute : FactAttribute, IRealServiceTest
 {
     internal const string ConnectionStringVariable = "COUPON_TEST_SQL";
 

@@ -711,7 +711,7 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
     }
 }
 
-public sealed class LifecycleRedisFactAttribute : FactAttribute
+public sealed class LifecycleRedisFactAttribute : FactAttribute, IRealServiceTest
 {
     internal const string EndpointVariable = "STEP6_TEST_REDIS_ENDPOINT";
 

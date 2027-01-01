@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Application.Abstractions;
@@ -22,8 +23,16 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
     private const string Permission = "Benchmark.Read";
     private const int BucketCount = 16;
     private const int WorkerCount = 96;
-    private static ConfigurationOptions RedisOptions => ConfigurationOptions.Parse(
-        Environment.GetEnvironmentVariable(PermissionClusterFactAttribute.RedisVariable)!);
+    private static ConfigurationOptions RedisOptions
+    {
+        get
+        {
+            var options = ConfigurationOptions.Parse(Environment.GetEnvironmentVariable(PermissionClusterFactAttribute.RedisVariable)!);
+            if (Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_PASSWORD") is { } password)
+                options.Password = password;
+            return options;
+        }
+    }
 
     [PermissionClusterFact]
     public async Task Benchmark_single_slot_and_bucketed_scripts_on_cluster_and_sql_server()
@@ -161,10 +170,11 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
         var marker = Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_MARKER");
         var adminPassword = Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_ADMIN_PASSWORD");
         var faultPassword = Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_FAULT_PASSWORD");
-        var endpoints = new[] { "127.0.0.1:17379", "127.0.0.1:17380", "127.0.0.1:17381" };
-        var cluster = Environment.GetEnvironmentVariable(PermissionClusterFactAttribute.RedisVariable);
+        var cluster = Environment.GetEnvironmentVariable(PermissionClusterFactAttribute.RedisVariable) ?? "";
+        var endpoints = cluster.Split(',');
         if (!Guid.TryParseExact(marker, "N", out _) || string.IsNullOrWhiteSpace(adminPassword) ||
-            string.IsNullOrWhiteSpace(faultPassword) || cluster != string.Join(',', endpoints))
+            string.IsNullOrWhiteSpace(faultPassword) || endpoints.Distinct().Count() != 3 || endpoints.Length != 3 ||
+            endpoints.Any(value => !IPEndPoint.TryParse(value, out var endpoint) || !endpoint.Address.Equals(IPAddress.Loopback)))
             throw new InvalidOperationException("The Redis fault scenario requires the isolated runner.");
 
         var faultUser = $"fault_{marker}";
@@ -386,7 +396,7 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
 
         public Layout(int count, string environment, TimeSpan ttl, CacheLog log, ConfigurationOptions? options = null)
         {
-            const string instance = "Step17A_";
+            var instance = $"Step17A_{Environment.GetEnvironmentVariable("PERMISSION_CLUSTER_MARKER")}";
             var apps = Enumerable.Range(0, count)
                 .Select(index => count == 1 ? "Api" : BucketApplication("Api", index)).ToArray();
             Keys = apps.Select(app => new PermissionCacheKeys(instance, app, environment)).ToArray();
@@ -412,7 +422,7 @@ public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
     }
 }
 
-public sealed class PermissionClusterFactAttribute : FactAttribute
+public sealed class PermissionClusterFactAttribute : FactAttribute, IRealServiceTest
 {
     internal const string RedisVariable = "PERMISSION_TEST_CLUSTER";
 

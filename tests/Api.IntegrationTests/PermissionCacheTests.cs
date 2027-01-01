@@ -318,6 +318,25 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
     }
 
     [PermissionServicesFact]
+    public async Task Committed_user_claim_change_preserves_an_unrelated_warm_redis_entry()
+    {
+        await ChangeUser(_second, (users, user) => users.AddClaimAsync(user, WeatherClaim));
+        await Check(_client, HttpStatusCode.OK);
+        var token = TestContext.Current.CancellationToken;
+        var unrelatedUser = Guid.NewGuid();
+        var cache = _first.Services.GetRequiredService<RedisPermissionCache>();
+        Assert.NotNull(await cache.GetAsync(unrelatedUser, WeatherClaim.Type,
+            _ => Task.FromResult<string[]?>([WeatherClaim.Value]), token));
+
+        await ChangeUser(_second, (users, user) => users.RemoveClaimAsync(user, WeatherClaim));
+        await Check(_other, HttpStatusCode.Forbidden);
+        var otherCache = _second.Services.GetRequiredService<RedisPermissionCache>();
+        var snapshot = await otherCache.GetAsync(unrelatedUser, WeatherClaim.Type,
+            _ => throw new InvalidOperationException("The unrelated permission entry should still be warm."), token);
+        Assert.Equal(WeatherClaim.Value, Assert.Single(Assert.IsType<PermissionSnapshot>(snapshot).Values));
+    }
+
+    [PermissionServicesFact]
     public async Task Role_grant_during_refill_cannot_repopulate_an_old_denial()
     {
         await ChangeUser(_second, (users, user) => users.AddToRoleAsync(user, "Weather"));
@@ -535,9 +554,10 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
         Assert.Equal(4, _sql.Snapshot.Permission - before);
     }
 
-    [PermissionServicesFact]
+    [PermissionServicesFact(needsDocker: true)]
     public async Task Absolute_expiry_bounds_out_of_band_writes_and_failed_invalidation()
     {
+        await VerifyDisposableContainer("PERMISSION_TEST_REDIS_CONTAINER");
         var shortTtl = CreateHost(ttlSeconds: 2);
         using var client = CreateClient(shortTtl);
         await ChangeUser(shortTtl, (users, user) => users.AddClaimAsync(user, WeatherClaim));
@@ -596,6 +616,7 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
     [PermissionServicesFact(needsDocker: true)]
     public async Task Permission_outbox_redelivers_after_redis_outage_before_ttl_on_two_hosts()
     {
+        await VerifyDisposableContainer("PERMISSION_TEST_REDIS_CONTAINER");
         const int ttl = 60;
         var logs = new PermissionOutboxLogs();
         var writer = CreateHost(ttlSeconds: ttl, outboxLogs: logs);
@@ -1178,13 +1199,53 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
 
     private static async Task Docker(string operation, string containerVariable = "PERMISSION_TEST_REDIS_CONTAINER")
     {
-        using var process = Process.Start(new ProcessStartInfo("docker")
+        // Docker does not report published ports for some paused containers.
+        var containerId = await VerifyDisposableContainer(containerVariable, verifyPort: operation == "pause");
+        await RunDocker(operation, containerId);
+    }
+
+    private static async Task<string> VerifyDisposableContainer(string containerVariable, bool verifyPort = true)
+    {
+        var marker = Environment.GetEnvironmentVariable("PERMISSION_TEST_RUN");
+        var containerId = Environment.GetEnvironmentVariable(containerVariable);
+        if (!Guid.TryParseExact(marker, "N", out _) || containerId is null ||
+            !Regex.IsMatch(containerId, @"\A[a-f0-9]{64}\z"))
+            throw new InvalidOperationException("Fault injection requires a container created by the isolated runner.");
+
+        var label = await RunDocker("inspect", "--format", """{{index .Config.Labels "sample-ddd.integration-run"}}""", containerId);
+        if (label != marker)
+            throw new InvalidOperationException("Fault injection could not verify container ownership.");
+        if (!verifyPort)
+            return containerId;
+
+        var isRedis = containerVariable == "PERMISSION_TEST_REDIS_CONTAINER";
+        var servicePort = isRedis ? "6379/tcp" : "1433/tcp";
+        var binding = await RunDocker("port", containerId, servicePort);
+        var expected = isRedis ? ConfigurationOptions.Parse(RedisEndpoint).EndPoints.Single().ToString() :
+            new SqlConnectionStringBuilder(SqlEndpoint).DataSource.Replace(',', ':');
+        if (!binding.StartsWith("127.0.0.1:", StringComparison.Ordinal) || binding != expected)
+            throw new InvalidOperationException("Fault injection could not verify the container endpoint.");
+
+        return containerId;
+    }
+
+    private static async Task<string> RunDocker(params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo("docker")
         {
             UseShellExecute = false,
-            ArgumentList = { operation, Environment.GetEnvironmentVariable(containerVariable)! }
-        })!;
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var argument in arguments)
+            startInfo.ArgumentList.Add(argument);
+        using var process = Process.Start(startInfo)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
+        await errors;
         Assert.Equal(0, process.ExitCode);
+        return (await output).Trim();
     }
 
     private sealed class PermissionOutboxLogs
@@ -1271,7 +1332,7 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
 [CollectionDefinition(nameof(DisposableRedisCollection), DisableParallelization = true)]
 public sealed class DisposableRedisCollection;
 
-public sealed class PermissionServicesFactAttribute : FactAttribute
+public sealed class PermissionServicesFactAttribute : FactAttribute, IRealServiceTest
 {
     public PermissionServicesFactAttribute(bool needsDocker = false, bool needsSqlDocker = false,
         [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
@@ -1279,7 +1340,8 @@ public sealed class PermissionServicesFactAttribute : FactAttribute
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL")) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS")) ||
-            (needsDocker && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER"))) ||
+            (needsDocker && (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_REDIS_CONTAINER")) ||
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_RUN")))) ||
             (needsSqlDocker && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PERMISSION_TEST_SQL_CONTAINER"))))
             Skip = "Requires disposable SQL Server and Redis. Outage cases also require the affected disposable Docker container names.";
     }

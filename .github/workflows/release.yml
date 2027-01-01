@@ -43,6 +43,13 @@ jobs:
           global-json-file: global.json
       - run: dotnet build sample-ddd-template.sln -c Release
       - run: dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
-      - name: Run Release tests with disposable SQL Server and Redis
+      - name: Run all Release tests with disposable SQL Server and Redis
         shell: pwsh
-        run: ./tests/Run-PermissionCacheCluster.ps1 -NoBuild -SkipCluster
+        run: ./tests/Run-PermissionCacheCluster.ps1 -NoBuild -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'release-test-results')
+      - name: Upload Release test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results
+          path: ${{ runner.temp }}/release-test-results/**/*.trx
+          if-no-files-found: warn

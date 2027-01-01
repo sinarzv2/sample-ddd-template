@@ -484,13 +484,25 @@ public sealed class OutboxDispatcherTests(ITestOutputHelper output)
         WithDatabase(async (connection, database, clock) =>
         {
             var pending = Message(clock);
-            await Seed(database, pending);
+            pending.AttemptCount = 1;
+            pending.LastFailureCode = OutboxFailureCode.DeliveryFailed;
+            await using (var previous = new PreviousOutboxContext(
+                new DbContextOptionsBuilder<PreviousOutboxContext>().UseSqlServer(connection).Options))
+            {
+                previous.Add(pending);
+                await previous.SaveChangesAsync();
+            }
             await using (var db = Context(database))
             {
-                var migrator = db.GetService<IMigrator>();
-                await migrator.MigrateAsync("20261230194034_AddTransactionalOutbox");
-                await migrator.MigrateAsync();
-                Assert.Equal(pending.Id, (await Read(database)).Single().Id);
+                Assert.Equal("20261230194034_AddTransactionalOutbox", (await db.Database.GetAppliedMigrationsAsync()).Last());
+                await db.Database.MigrateAsync();
+                var upgraded = Assert.Single(await Read(database));
+                Assert.Equal(pending.Id, upgraded.Id);
+                Assert.Equal(pending.Payload, upgraded.Payload);
+                Assert.Equal(pending.AttemptCount, upgraded.AttemptCount);
+                Assert.Equal(pending.LastFailureCode, upgraded.LastFailureCode);
+                Assert.Equal(pending.NextAttemptAtUtc, upgraded.NextAttemptAtUtc);
+                Assert.Null(upgraded.DeadLetteredAtUtc);
             }
 
             var aged = Message(clock);
@@ -512,6 +524,8 @@ public sealed class OutboxDispatcherTests(ITestOutputHelper output)
             try
             {
                 await Eventually(async () => (await Read(database)).All(row => row.Id != aged.Id));
+                await Eventually(async () => (await Read(database)).Any(row => row.Id == pending.Id && row.ProcessedAtUtc != null));
+                await AssertOneEffect(database, pending.Id);
                 var remaining = (await Read(database)).Select(row => row.Id).ToArray();
                 Assert.Contains(recent.Id, remaining);
                 Assert.Contains(poison.Id, remaining);
@@ -527,7 +541,7 @@ public sealed class OutboxDispatcherTests(ITestOutputHelper output)
             {
                 await worker.StopAsync();
             }
-        });
+        }, targetMigration: "20261230194034_AddTransactionalOutbox");
 
     [PersistenceSqlServerTheory]
     [InlineData(256)]
@@ -608,7 +622,20 @@ public sealed class OutboxDispatcherTests(ITestOutputHelper output)
                 $"17G5 SQL payload bytes: queued={queuedPayloadBytes}, processed={processedPayloadBytes}; retained value bytes: receipts={receiptValueBytes}, demo effects={effectValueBytes}."));
         });
 
-    private static async Task WithDatabase(Func<string, DbContextOptions<ApplicationDbContext>, ManualClock, Task> test)
+    private sealed class PreviousOutboxContext(DbContextOptions<PreviousOutboxContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            var message = modelBuilder.Entity<OutboxMessage>();
+            message.ToTable("OutboxMessages");
+            message.Property(row => row.Id).ValueGeneratedNever();
+            message.Property(row => row.Type).HasMaxLength(128).IsUnicode(false);
+            message.Ignore(row => row.DeadLetteredAtUtc);
+        }
+    }
+
+    private static async Task WithDatabase(Func<string, DbContextOptions<ApplicationDbContext>, ManualClock, Task> test,
+        string? targetMigration = null)
     {
         var connection = new SqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable(PersistenceSqlServerFactAttribute.ConnectionStringVariable))
@@ -620,7 +647,7 @@ public sealed class OutboxDispatcherTests(ITestOutputHelper output)
         await using var db = Context(options);
         try
         {
-            await db.Database.MigrateAsync();
+            await db.GetService<IMigrator>().MigrateAsync(targetMigration);
             await test(connection, options, new ManualClock());
         }
         finally

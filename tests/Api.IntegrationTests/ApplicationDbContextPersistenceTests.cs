@@ -473,7 +473,7 @@ public sealed class ApplicationDbContextPersistenceTests
     }
 }
 
-public sealed class PersistenceSqlServerFactAttribute : FactAttribute
+public sealed class PersistenceSqlServerFactAttribute : FactAttribute, IRealServiceTest
 {
     internal const string ConnectionStringVariable = "PERSISTENCE_TEST_SQL";
 
@@ -486,7 +486,7 @@ public sealed class PersistenceSqlServerFactAttribute : FactAttribute
     }
 }
 
-public sealed class PersistenceSqlServerTheoryAttribute : TheoryAttribute
+public sealed class PersistenceSqlServerTheoryAttribute : TheoryAttribute, IRealServiceTest
 {
     public PersistenceSqlServerTheoryAttribute(
         [CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)

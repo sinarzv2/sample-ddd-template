@@ -288,13 +288,14 @@ Use the namespace prefix values for your deployment. URI-escape the instance, ap
 
 `AccountPersistenceTests` and `DiscountCouponPersistenceTests` use databases created and migrated on SQL Server. Set `PERSISTENCE_TEST_SQL` and `COUPON_TEST_SQL` to disposable SQL Server connection strings with database creation and removal rights. The coupon rollback fixture uses an EF-generated outbox foreign key to restrict discount percentages to 0–39 and checks the actual SQL Server constraint error after the coupon insert.
 
-`PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. `tests/Run-PermissionCacheCluster.ps1` provisions disposable services and runs the Release suite. For a manual run, set `PERMISSION_TEST_SQL` to a disposable SQL Server connection string with database creation and removal rights and `PERMISSION_TEST_REDIS` to a dedicated disposable Redis instance whose default user can modify ACLs. Set `PERMISSION_TEST_REDIS_CONTAINER` to that Redis container's name, and also set `PERMISSION_TEST_SQL_CONTAINER` to the disposable SQL Server container's name for the simultaneous outage case. Run the suite in isolation because it pauses containers, reads server-wide Redis command statistics and temporarily changes the default user's ACL.
+`PermissionCacheTests` uses real SQL Server and Redis with isolated SQL databases and two API hosts. Run the complete Release suite with the disposable-service runner. It provisions SQL Server, standalone Redis and a three-primary Redis Cluster, with temporary credentials and Docker-assigned loopback ports. The pause, ACL fault and outage cases use the runner's dedicated containers. The runner saves TRX reports in a unique directory and fails if a selected suite is empty or has skipped or failed tests.
 
 ```powershell
-dotnet test tests/Api.IntegrationTests -c Release --filter 'FullyQualifiedName~PermissionCacheTests|FullyQualifiedName~PermissionCacheKeysTests' --logger 'console;verbosity=detailed'
+pwsh -NoProfile -File tests/Run-PermissionCacheCluster.ps1
+dotnet test tests/Api.IntegrationTests -c Release --filter 'Integration!=RealService'
 ```
 
-The test output prints EF permission SQL and other EF SQL separately, hit rate and in-process HTTP timing for 100 checks after warm-up.
+The second command runs the integration tests that use in-process substitutes. The full CI job also runs the SQL Server and Redis suites and uploads the reports as `release-test-results`. See the [17H coverage matrix](docs/17H-verification.md).
 
 ### Optional OpenTelemetry
 

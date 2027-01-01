@@ -12,6 +12,7 @@ public sealed partial class PermissionCacheTests
 {
     private async Task ProfileRetryPolicies(string outputPath, CancellationToken token)
     {
+        await VerifyDisposableContainer("PERMISSION_TEST_REDIS_CONTAINER");
         const int ttlSeconds = 2;
         int[] caps = [25, 50, 75, 100, 150];
         var db = _redis.GetDatabase();

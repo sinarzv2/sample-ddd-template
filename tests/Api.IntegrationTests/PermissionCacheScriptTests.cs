@@ -215,7 +215,7 @@ public sealed class PermissionCacheScriptTests : IAsyncLifetime
     }
 }
 
-public sealed class PermissionScriptFactAttribute : FactAttribute
+public sealed class PermissionScriptFactAttribute : FactAttribute, IRealServiceTest
 {
     internal const string RedisVariable = "PERMISSION_TEST_REDIS";
 

@@ -1,87 +1,91 @@
-param([switch]$SkipSuite, [switch]$SkipCluster, [switch]$NoBuild)
+#requires -Version 7.2
+param(
+    [switch]$SkipSuite,
+    [switch]$SkipCluster,
+    [switch]$NoBuild,
+    [string]$ResultsDirectory = [IO.Path]::GetTempPath()
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($SkipSuite -and $SkipCluster) { throw 'Select at least one test suite.' }
+
 $redisImage = 'redis:8.12.2-alpine3.23'
 $sqlImage = 'mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04'
-$name = 'permission-17a-' + [guid]::NewGuid().ToString('N')
-$containers = [System.Collections.Generic.List[string]]::new()
-$network = $null
-$cluster = $null
-$ports = 17379..17381
+$run = [guid]::NewGuid().ToString('N')
+$name = "permission-17h-$run"
+$label = "sample-ddd.integration-run=$run"
+$results = New-Item -ItemType Directory -Force -Path (Join-Path $ResultsDirectory $name)
+Write-Output "Test reports: $($results.FullName)"
+
 $testVariables = @(
-    'MSSQL_SA_PASSWORD', 'PERMISSION_TEST_SQL', 'PERMISSION_TEST_REDIS',
-    'PERMISSION_TEST_REDIS_CONTAINER', 'PERMISSION_TEST_SQL_CONTAINER', 'STEP6_TEST_REDIS_ENDPOINT', 'STEP6_TEST_REDIS_PASSWORD',
-    'COUPON_TEST_SQL', 'PERSISTENCE_TEST_SQL', 'PERMISSION_TEST_CLUSTER',
+    'MSSQL_SA_PASSWORD', 'REDISCLI_AUTH', 'PERMISSION_TEST_RUN',
+    'PERMISSION_TEST_SQL', 'PERMISSION_TEST_REDIS', 'PERMISSION_TEST_REDIS_CONTAINER',
+    'PERMISSION_TEST_SQL_CONTAINER', 'STEP6_TEST_REDIS_ENDPOINT', 'STEP6_TEST_REDIS_PASSWORD',
+    'COUPON_TEST_SQL', 'PERSISTENCE_TEST_SQL', 'PERMISSION_TEST_CLUSTER', 'PERMISSION_CLUSTER_PASSWORD',
     'PERMISSION_CLUSTER_MARKER', 'PERMISSION_CLUSTER_ADMIN_PASSWORD', 'PERMISSION_CLUSTER_FAULT_PASSWORD'
 )
 $previous = @{}
 foreach ($variable in $testVariables) {
     $previous[$variable] = [Environment]::GetEnvironmentVariable($variable)
 }
+$failedReports = [System.Collections.Generic.List[string]]::new()
 
-function Wait-Ready([scriptblock]$Probe) {
+function Wait-Ready([string]$Service, [scriptblock]$Probe) {
+    $PSNativeCommandUseErrorActionPreference = $false
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
     do {
         if (& $Probe) { return }
         Start-Sleep -Seconds 1
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw 'A disposable service did not become ready.'
+    throw "Disposable $Service did not become ready."
 }
 
-function Invoke-ClusterAcl([string]$Action) {
-    # Run inside the container identified by docker run, with secrets supplied by its environment.
-    $acl = @'
-set -eu
-export REDISCLI_AUTH="$PERMISSION_CLUSTER_ADMIN_PASSWORD"
-cli() {
-    redis-cli -e --raw --user "admin_$PERMISSION_CLUSTER_MARKER" -p "$port" "$@"
-}
-for port in 17379 17380 17381; do
-    marker=$(cli CONFIG GET cluster-announce-human-nodename | tail -n 1)
-    if [ "$marker" != "$PERMISSION_CLUSTER_MARKER" ]; then
-        echo "Redis ACL operation refused: ownership could not be verified." >&2
-        exit 1
-    fi
-done
-for port in 17379 17380 17381; do
-    case "$1" in
-        setup)
-            [ "$(cli ACL SETUSER "fault_$PERMISSION_CLUSTER_MARKER" reset on ">$PERMISSION_CLUSTER_FAULT_PASSWORD" \
-                '~permissions:v1:{Step17A_|Api.bucket-*|Fault}:*' +@connection +info +cluster\|slots \
-                +cluster\|shards +cluster\|nodes +eval +evalsha +script\|load +get +set +pttl +del +unlink)" = OK ]
-            ;;
-        cleanup)
-            cli ACL DELUSER "fault_$PERMISSION_CLUSTER_MARKER" >/dev/null
-            ;;
-        *) exit 1 ;;
-    esac
-done
-'@
-    $acl = $acl.Replace([string][char]13, '')
-    docker exec $cluster sh -c $acl sh $Action
+function Get-MappedPort([string]$Container, [int]$Port) {
+    $binding = docker port $Container "$Port/tcp"
+    if ($binding -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Expected one loopback port binding.' }
+    [int]$Matches[1]
 }
 
-Push-Location (Split-Path $PSScriptRoot)
-try {
-    # Docker reads the temporary password from the process environment.
-    $env:MSSQL_SA_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
-    $env:PERMISSION_CLUSTER_MARKER = [guid]::NewGuid().ToString('N')
+function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $arguments = @('test', $Project, '-c', 'Release', '--no-build', '--results-directory', $results.FullName,
+        '--logger', "trx;LogFileName=$Report.trx")
+    if ($Filter) { $arguments += '--filter', $Filter }
+    dotnet @arguments
+    $testExitCode = $LASTEXITCODE
+    $reportPath = Join-Path $results.FullName "$Report.trx"
+    if (!(Test-Path -LiteralPath $reportPath)) {
+        $failedReports.Add("$Report (missing TRX)")
+        return
+    }
+
+    [xml]$trx = Get-Content -LiteralPath $reportPath -Raw
+    $counts = $trx.TestRun.ResultSummary.Counters
+    $passed = [int]$counts.passed
+    $failed = [int]$counts.failed
+    $skipped = [int]$counts.notExecuted
+    Write-Output "$Report - passed $passed, failed $failed, skipped $skipped, total $($counts.total)"
+    if ($testExitCode -ne 0 -or $passed -eq 0 -or $skipped -ne 0 -or
+        $passed -ne [int]$counts.executed -or $passed -ne [int]$counts.total) {
+        $failedReports.Add($Report)
+    }
+}
+
+function Start-RedisCluster([string]$Network) {
+    $env:PERMISSION_CLUSTER_MARKER = $run
     $env:PERMISSION_CLUSTER_ADMIN_PASSWORD = [guid]::NewGuid().ToString('N')
     $env:PERMISSION_CLUSTER_FAULT_PASSWORD = [guid]::NewGuid().ToString('N')
-    $network = docker network create $name
-    $sql = docker run -d --rm --network $network --name "$name-sql" -p '127.0.0.1:11433:1433' -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD $sqlImage
-    $containers.Add($sql)
-    $redis = docker run -d --rm --network $network --name "$name-redis" -p '127.0.0.1:17382:6379' $redisImage redis-server --save '' --appendonly no
-    $containers.Add($redis)
-
-    # One container shares a loopback interface across the three Redis processes.
-    # Matching host/client ports let the Windows client use the advertised endpoints.
-    if (!$SkipCluster) {
-        $startCluster = @'
+    $env:PERMISSION_CLUSTER_PASSWORD = [guid]::NewGuid().ToString('N')
+    $env:REDISCLI_AUTH = $env:PERMISSION_CLUSTER_PASSWORD
+    $ports = 17379..17381
+    $startCluster = @'
 set -eu
 umask 077
-printf 'user admin_%s on >%s ~* &* +@all\n' "$PERMISSION_CLUSTER_MARKER" "$PERMISSION_CLUSTER_ADMIN_PASSWORD" >/tmp/runner.acl
+printf 'user default on >%s ~* &* +@all\n' "$REDISCLI_AUTH" >/tmp/runner.acl
+printf 'user admin_%s on >%s ~* &* +@all\n' "$PERMISSION_CLUSTER_MARKER" "$PERMISSION_CLUSTER_ADMIN_PASSWORD" >>/tmp/runner.acl
+printf 'user fault_%s on >%s ~permissions:v1:{Step17A_%s|Api.bucket-*|Fault}:* +@connection +info +cluster|slots +cluster|shards +cluster|nodes +eval +evalsha +script|load +get +set +pttl +del +unlink\n' \
+    "$PERMISSION_CLUSTER_MARKER" "$PERMISSION_CLUSTER_FAULT_PASSWORD" "$PERMISSION_CLUSTER_MARKER" >>/tmp/runner.acl
 for port in 17379 17380 17381; do
     mkdir -p "/tmp/redis-$port"
     redis-server --port "$port" --dir "/tmp/redis-$port" --cluster-enabled yes --cluster-announce-ip 127.0.0.1 --cluster-bus-port-protected-mode no --save '' --appendonly no --daemonize yes \
@@ -89,64 +93,110 @@ for port in 17379 17380 17381; do
 done
 exec sleep infinity
 '@
-        $startCluster = $startCluster.Replace([string][char]13, '')
-        $redisPorts = $ports | ForEach-Object { '-p', "127.0.0.1:${_}:${_}" }
-        $cluster = docker run -d --rm --network $network --name "$name-cluster" @redisPorts `
-            -e PERMISSION_CLUSTER_MARKER -e PERMISSION_CLUSTER_ADMIN_PASSWORD -e PERMISSION_CLUSTER_FAULT_PASSWORD $redisImage sh -c $startCluster
-        $containers.Add($cluster)
-        Wait-Ready {
-            docker inspect --format '{{.State.Running}}' $cluster | Out-Null
-            $PSNativeCommandUseErrorActionPreference = $false
-            $ready = @($ports | Where-Object { (docker exec $cluster redis-cli -p $_ PING 2>$null) -eq 'PONG' })
-            $ready.Count -eq $ports.Count
+    $startCluster = $startCluster.Replace([string][char]13, '')
+    $publish = $ports | ForEach-Object { '-p', "127.0.0.1::$($_)" }
+    $credentials = '-e', 'REDISCLI_AUTH', '-e', 'PERMISSION_CLUSTER_MARKER',
+        '-e', 'PERMISSION_CLUSTER_ADMIN_PASSWORD', '-e', 'PERMISSION_CLUSTER_FAULT_PASSWORD'
+    $cluster = docker run -d --network $Network --label $label --name "$name-cluster" @publish @credentials $redisImage sh -c $startCluster
+    Wait-Ready 'Redis Cluster nodes' {
+        $ready = @($ports | Where-Object { (docker exec $cluster redis-cli -e -p $_ PING 2>$null) -eq 'PONG' })
+        $ready.Count -eq $ports.Count
+    }
+    $internalNodes = $ports | ForEach-Object { "127.0.0.1:$_" }
+    docker exec $cluster redis-cli --cluster create @internalNodes --cluster-replicas 0 --cluster-yes | Out-Null
+
+    # Redis gossip uses internal bus ports. External clients need the host ports in the slot map.
+    $nodes = foreach ($port in $ports) {
+        $hostPort = Get-MappedPort $cluster $port
+        docker exec $cluster redis-cli -e -p $port CONFIG SET cluster-announce-port $hostPort | Out-Null
+        "127.0.0.1:$hostPort"
+    }
+    Wait-Ready 'Redis Cluster advertised slots' {
+        foreach ($port in $ports) {
+            $topology = (docker exec $cluster redis-cli -e -p $port CLUSTER NODES 2>$null) -join ' '
+            foreach ($node in $nodes) {
+                if (!$topology.Contains("$node@")) { return $false }
+            }
         }
-        $nodes = $ports | ForEach-Object { "127.0.0.1:${_}" }
-        docker exec $cluster redis-cli --cluster create @nodes --cluster-replicas 0 --cluster-yes
-        Invoke-ClusterAcl setup
+        $true
     }
-    Wait-Ready {
-        $PSNativeCommandUseErrorActionPreference = $false
-        (docker exec $redis redis-cli PING 2>$null) -eq 'PONG'
-    }
-    Wait-Ready {
-        [bool](docker logs $sql 2>&1 | Select-String -Quiet 'ready for client connections')
+    $env:PERMISSION_TEST_CLUSTER = $nodes -join ','
+}
+
+Push-Location (Split-Path $PSScriptRoot)
+try {
+    if (!$NoBuild) {
+        dotnet build sample-ddd-template.sln -c Release
     }
 
-    $connection = "Server=127.0.0.1,11433;Database=master;User Id=sa;Password=$env:MSSQL_SA_PASSWORD;TrustServerCertificate=True"
+    $env:PERMISSION_TEST_RUN = $run
+    $env:MSSQL_SA_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
+    $redisPassword = [guid]::NewGuid().ToString('N')
+    $env:REDISCLI_AUTH = $redisPassword
+    $network = docker network create --label $label $name
+    $sql = docker run -d --network $network --label $label --name "$name-sql" -p '127.0.0.1::1433' -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD $sqlImage
+    $startRedis = @'
+set -eu
+umask 077
+printf 'user default on >%s ~* &* +@all\n' "$REDISCLI_AUTH" >/tmp/runner.acl
+exec redis-server --aclfile /tmp/runner.acl --save "" --appendonly no
+'@
+    $startRedis = $startRedis.Replace([string][char]13, '')
+    $redis = docker run -d --network $network --label $label --name "$name-redis" -p '127.0.0.1::6379' -e REDISCLI_AUTH $redisImage sh -c $startRedis
+    Wait-Ready 'Redis' { (docker exec $redis redis-cli -e PING 2>$null) -eq 'PONG' }
+    Wait-Ready 'SQL Server' { [bool](docker logs $sql 2>&1 | Select-String -Quiet 'ready for client connections') }
+
+    $sqlPort = Get-MappedPort $sql 1433
+    $redisPort = Get-MappedPort $redis 6379
+    $connection = "Server=127.0.0.1,$sqlPort;Database=master;User Id=sa;Password=$env:MSSQL_SA_PASSWORD;TrustServerCertificate=True"
     $env:PERMISSION_TEST_SQL = $connection
-    $env:PERMISSION_TEST_REDIS = '127.0.0.1:17382'
-    $env:PERMISSION_TEST_REDIS_CONTAINER = "$name-redis"
-    $env:PERMISSION_TEST_SQL_CONTAINER = "$name-sql"
-    $env:STEP6_TEST_REDIS_ENDPOINT = $env:PERMISSION_TEST_REDIS
-    Remove-Item Env:STEP6_TEST_REDIS_PASSWORD -ErrorAction SilentlyContinue
+    $env:PERMISSION_TEST_REDIS = "127.0.0.1:$redisPort,password=$redisPassword"
+    $env:PERMISSION_TEST_REDIS_CONTAINER = $redis
+    $env:PERMISSION_TEST_SQL_CONTAINER = $sql
+    $env:STEP6_TEST_REDIS_ENDPOINT = "127.0.0.1:$redisPort"
+    $env:STEP6_TEST_REDIS_PASSWORD = $redisPassword
     $env:COUPON_TEST_SQL = $connection
     $env:PERSISTENCE_TEST_SQL = $connection
     Remove-Item Env:PERMISSION_TEST_CLUSTER -ErrorAction SilentlyContinue
-    if (!$NoBuild) {
-        dotnet clean sample-ddd-template.sln -c Release --verbosity quiet
-        dotnet build sample-ddd-template.sln -c Release
+    if (!$SkipCluster) {
+        Start-RedisCluster $network
     }
+
     if (!$SkipSuite) {
-        dotnet test sample-ddd-template.sln -c Release --no-build --logger 'console;verbosity=normal' --filter 'FullyQualifiedName!~PermissionCacheClusterTests'
+        Invoke-ReleaseTests tests/Domain.Tests domain
+        Invoke-ReleaseTests tests/Application.Tests application
+        Invoke-ReleaseTests tests/Api.IntegrationTests integration-fast 'Integration!=RealService'
+        Invoke-ReleaseTests tests/Api.IntegrationTests integration-services 'Integration=RealService&FullyQualifiedName!~PermissionCacheClusterTests'
     }
     if (!$SkipCluster) {
-        $env:PERMISSION_TEST_CLUSTER = $nodes -join ','
-        dotnet test tests/Api.IntegrationTests -c Release --no-build --logger 'console;verbosity=detailed' --filter 'FullyQualifiedName~PermissionCacheClusterTests'
+        Invoke-ReleaseTests tests/Api.IntegrationTests redis-cluster 'Integration=RealService&FullyQualifiedName~PermissionCacheClusterTests'
+    }
+    if ($failedReports.Count -gt 0) {
+        throw "Release tests failed or did not execute in full. See reports: $($failedReports -join ', ')."
     }
 }
 finally {
     try {
+        # The label identifies even partially provisioned resources. Removing the
+        # containers also destroys the disposable ACL configuration.
         $PSNativeCommandUseErrorActionPreference = $false
-        if ($cluster) {
-            Invoke-ClusterAcl cleanup
-            if ($LASTEXITCODE -ne 0) { Write-Warning 'Redis ACL cleanup failed before container removal.' }
+        $cleanupFailed = $false
+        $ownedContainers = docker ps -aq --no-trunc --filter "label=$label"
+        if ($LASTEXITCODE -ne 0) { $cleanupFailed = $true }
+        foreach ($container in $ownedContainers) {
+            if ((docker inspect --format '{{.State.Paused}}' $container) -eq 'true') {
+                docker unpause $container | Out-Null
+            }
+            docker rm -fv $container | Out-Null
+            if ($LASTEXITCODE -ne 0) { $cleanupFailed = $true }
         }
-        foreach ($container in $containers) {
-            docker rm -f $container | Out-Null
+        $ownedNetworks = docker network ls -q --filter "label=$label"
+        if ($LASTEXITCODE -ne 0) { $cleanupFailed = $true }
+        foreach ($ownedNetwork in $ownedNetworks) {
+            docker network rm $ownedNetwork | Out-Null
+            if ($LASTEXITCODE -ne 0) { $cleanupFailed = $true }
         }
-        if ($network) {
-            docker network rm $network | Out-Null
-        }
+        if ($cleanupFailed) { throw "Docker cleanup failed for run $name." }
     }
     finally {
         foreach ($variable in $testVariables) {
