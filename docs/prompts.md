@@ -1,6 +1,6 @@
 # Sample DDD template implementation prompts
 
-17G5A and the 17G6 dashboard passed verification. [Historical report](17G5A-17G6-verification.md) The single Compose file and Grafana 13.4.1 pin are implemented. 17G6A stays open until the Grafana Jaeger data source passes health, discovery, service search and Trace ID lookup together. [17G6A verification](17G6A-verification.md) Use the current [README](../README.md#full-observability-with-jaeger) for Compose commands. Earlier prompts record their original scope. Preserve explicit API versions, localized HTTP 400 when missing and Asp.Versioning 10.2.2.
+17G5A and the 17G6 dashboard passed verification. The single Compose file and Grafana 13.4.1 pin are implemented. 17G6B now enables discovery and Trace ID lookup. Service search works through observability/Find-GrafanaTrace.ps1 via the Grafana data source proxy. Keep the gate open until native Explore search returns the known trace. Retest all paths before removing the experimental toggle. Earlier prompts record their original scope. Preserve explicit API versions, localized HTTP 400 when missing and Asp.Versioning 10.2.2. [Dashboard verification](17G5A-17G6-verification.md) · [17G6A verification](17G6A-verification.md) · [17G6B verification](17G6B-verification.md) · [Current startup commands](../README.md#full-observability-with-jaeger)
 
 ## Execution order
 
@@ -11,6 +11,7 @@
 - 17G1 through 17G5 cover transaction safety, cache performance, OpenTelemetry, Prometheus and operations.
 - 17G5A and 17G6 cover telemetry test isolation and optional Grafana dashboards.
 - 17G6A consolidated Compose and pinned Grafana 13.4.1. Grafana Jaeger service search remains open.
+- 17G6B reproduced the Grafana Jaeger search incompatibility. A stable, signed release with v3 search is still required for full Grafana compatibility.
 - 17H through 17K: integration tests, published API E2E, zero warnings and line coverage gates.
 - 18: project template and CI. Repeat the warning and full test gates on generated projects.
 
@@ -862,6 +863,14 @@ Implement only 17G6A in sample-ddd-template. Read docs/17G5A-17G6-verification.m
 5. Test default, logging, observability, both profiles, metrics-only and dashboard-only combinations in an isolated Compose project with disposable paths, free ports and temporary credentials. Verify docker compose config and real startup. Run promtool config and rule tests, EF-only guard, Release build and tests/Run-PermissionCacheCluster.ps1 including cluster. Preserve 538 existing cases and report warnings and skips. Update .env.example, README commands, bilingual docs/architecture.svg (English default), plan status and docs/plan.zip. Include the exact commands for switching modes and rollback. Report results and remaining risks in Persian. Do not commit or push.
 ```
 
+
+## 17G6B. Resolve Grafana and Jaeger query compatibility
+
+```text
+Work only on 17G6B. Reproduce datasource health, discovery, trace lookup and service search with the pinned Grafana, Jaeger and bundled plugin. Compare the actual plugin request paths, protocols and response formats with the Jaeger Query API and official stable releases. Evaluate supported provisioning, Jaeger Query configuration, Grafana feature toggles and official signed plugin or image upgrades in that order.
+
+Keep the single Compose file, optional startup modes, instrumentation, dashboards, data directories, pinned images, security settings and offline startup. Verify from Grafana using a real application trace with the expected HTTP, SQL and applicable Redis spans. Check Prometheus, outage recovery, reprovisioning, dashboard regressions and the existing Release test suite with disposable resources. If no supported release passes all Jaeger operations, keep the acceptance gate open and document the commands, evidence and limitations in Persian. Do not start 17H, commit or push.
+```
 
 ## 17H. Expand integration coverage and make skips visible
 

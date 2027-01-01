@@ -153,6 +153,8 @@ services:
     profiles: [observability]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-}"
+      # Jaeger 2.23 removed legacy discovery routes. The bundled plugin still uses legacy Search.
+      GF_FEATURE_TOGGLES_ENABLE: jaegerEnableGrpcEndpoint
       GF_SECURITY_DISABLE_GRAVATAR: "true"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"

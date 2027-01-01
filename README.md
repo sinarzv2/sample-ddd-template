@@ -380,7 +380,13 @@ The dashboard queries Prometheus at `http://prometheus:9090` over the observabil
 
 The two Outbox stats use the existing freshness-filtered recording rules. A fresh zero is a valid sample. **Stale** means the observed workers last sampled SQL at least two minutes ago. **No worker sample** covers a disabled dispatcher, a worker that has yet to sample, and samples that have expired from the Collector. The metrics cannot distinguish those cases once the series disappears. Check **Collector scrape** separately. A data-source error indicates Grafana could not query Prometheus. **Active Prometheus alerts** displays the alert name and state, with amber for pending and red for firing. The rules live in [alerts.yml](observability/alerts.yml).
 
-In tracing mode Grafana provisions **Sample Template Jaeger** at `http://jaeger:16686` on the observability network. With Grafana 13.4.1 and Jaeger 2.23.0, **Trace ID** in Grafana Explore can look up a sampled request, but data source health and service search fail. Use the [Jaeger UI](http://127.0.0.1:16686) for service discovery and search. [17G6A verification](docs/17G6A-verification.md)
+In tracing mode Grafana provisions **Sample Template Jaeger** at `http://jaeger:16686` on the observability network. In Grafana Explore, select that data source, choose **Trace ID**, paste the sampled request's ID and run the query to inspect its spans. For service, operation and time-range search, open the [Jaeger UI](http://127.0.0.1:16686) and select `sample-ddd-template`. Grafana 13.4.1 bundles Jaeger data source 13.0.9. Compose enables the experimental `jaegerEnableGrpcEndpoint` toggle for health, service and operation discovery and Trace ID lookup. **Explore → Search still returns 404** from a retired Jaeger route. To search by service and operation, use Jaeger UI or run this PowerShell 7.2+ command from the repository root. Enter your local Grafana credentials at the prompt.
+
+```powershell
+./observability/Find-GrafanaTrace.ps1 -Service sample-ddd-template -Operation 'HTTP server' -Minutes 15
+```
+
+The command queries Jaeger v3 through Grafana's existing data source proxy over loopback. With a custom port, pass `-GrafanaPort`. Omit `-Operation` for all operations. A search with no matches returns no rows. Copy a returned ID into Explore → Trace ID. Allow a few seconds for export. [17G6B verification](docs/17G6B-verification.md)
 
 For direct lookup, copy the trace ID from Serilog or the 32 hexadecimal characters in the trace ID field of its W3C `traceparent`. In Grafana **Explore**, select **Sample Template Jaeger**, select **Trace ID**, paste the ID and run the query. Exemplars are disabled in the API, so the metric charts have no automatic trace links. Deferred Outbox workers do not carry the originating HTTP trace context.
 
