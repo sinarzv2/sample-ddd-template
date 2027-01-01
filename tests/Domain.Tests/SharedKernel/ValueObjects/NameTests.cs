@@ -11,7 +11,7 @@ public class NameTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("     ")]
-    public void Create_SendNullOrEmpty_ResultIsNotSuccess(string value)
+    public void Create_SendNullOrEmpty_ResultIsNotSuccess(string? value)
     {
         var result = Name.Create(value);
         var errorMessage = string.Format(Validations.Required, DataDictionary.Name);

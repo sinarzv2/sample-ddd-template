@@ -119,6 +119,19 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
     }
 
     [Fact]
+    public void Enabled_redis_with_no_connection_reports_localized_configuration_error()
+    {
+        using var host = new TestingApiFactory("Testing", new Dictionary<string, string?>
+        {
+            ["SiteSettings:RedisSettings:IsEnabled"] = "true",
+            ["SiteSettings:RedisSettings:Connection"] = null
+        });
+
+        var error = Assert.Throws<OptionsValidationException>(() => _ = host.Services);
+        Assert.Equal(Diagnostics.RedisConfigurationInvalid, Assert.Single(error.Failures));
+    }
+
+    [Fact]
     public void Invalid_option_types_report_the_section_without_binder_details()
     {
         const string invalidValue = "private-invalid-option-value";
@@ -181,7 +194,7 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
         var services = new ServiceCollection();
         services.AddInfrastructurePersistence(connectionString: null);
 
-        var registration = Assert.Single(services.Where(descriptor => descriptor.ServiceType == typeof(IPermissionReader)));
+        var registration = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IPermissionReader));
         var implementation = Assert.IsAssignableFrom<Type>(registration.ImplementationType);
         Assert.Equal("Infrastructure.Permissions.PermissionReader", implementation.FullName);
         Assert.True(implementation.IsNotPublic);
@@ -335,7 +348,7 @@ public class HostStartupTests : IClassFixture<TestingApiFactory>
 
         await publisher.PublishAsync(domainEvent, CancellationToken.None);
 
-        Assert.Single(logger.Invocations.Where(invocation => invocation.Method.Name == nameof(ILogger.Log)));
+        Assert.Single(logger.Invocations, invocation => invocation.Method.Name == nameof(ILogger.Log));
     }
 
     [Fact]

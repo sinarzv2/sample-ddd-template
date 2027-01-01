@@ -26,8 +26,8 @@ internal sealed class TokenIssuer : ITokenIssuer, IIdentityScopedService
     }
     public async Task<TokenDto> GenerateAsync(User user)
     {
-        var secretKey = _siteSettings.JwtSettings.SecretKey;
-        var encryptionkey = _siteSettings.JwtSettings.EncryptKey;
+        var secretKey = _siteSettings.JwtSettings.SecretKey ?? throw new InvalidOperationException(Diagnostics.JwtSigningKeyInvalid);
+        var encryptionkey = _siteSettings.JwtSettings.EncryptKey ?? throw new InvalidOperationException(Diagnostics.JwtEncryptionKeyInvalid);
         var claims = await GetClaimsAsync(user);
         var signingCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey)), SecurityAlgorithms.HmacSha256Signature);
         var encryptingCredentials = new EncryptingCredentials(new SymmetricSecurityKey(Convert.FromBase64String(encryptionkey)), SecurityAlgorithms.Aes128KW, SecurityAlgorithms.Aes128CbcHmacSha256);
@@ -53,9 +53,11 @@ internal sealed class TokenIssuer : ITokenIssuer, IIdentityScopedService
     public FluentResult<Guid> GetRefreshSubject(string accessToken)
     {
         var result = new FluentResult<Guid>();
-        var secretKey = Encoding.UTF8.GetBytes(_siteSettings.JwtSettings.SecretKey);
+        var secretKey = Encoding.UTF8.GetBytes(_siteSettings.JwtSettings.SecretKey
+            ?? throw new InvalidOperationException(Diagnostics.JwtSigningKeyInvalid));
 
-        var encryptionkey = Convert.FromBase64String(_siteSettings.JwtSettings.EncryptKey);
+        var encryptionkey = Convert.FromBase64String(_siteSettings.JwtSettings.EncryptKey
+            ?? throw new InvalidOperationException(Diagnostics.JwtEncryptionKeyInvalid));
 
         var tokenValidationParameters = new TokenValidationParameters
         {

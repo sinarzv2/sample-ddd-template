@@ -283,6 +283,15 @@ namespace Common.Resources.Messages {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to مقدار مقایسه باید از نوع Enumeration باشد.
+        /// </summary>
+        public static string EnumerationComparisonInvalid {
+            get {
+                return ResourceManager.GetString("EnumerationComparisonInvalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to تنظیم SiteSettings:LoginUrl باید یک نشانی نسبی برای ورود باشد.
         /// </summary>
         public static string LoginUrlInvalid {

@@ -1,9 +1,12 @@
 ﻿using System.Reflection;
+using System.Diagnostics.CodeAnalysis;
+using Common.Resources.Messages;
 
 namespace Domain.SeedWork;
 
 public abstract class Enumeration : IComparable
 {
+    private readonly string? _name;
 
     public static IEnumerable<T> GetAll<T>() where T : Enumeration
     {
@@ -12,16 +15,16 @@ public abstract class Enumeration : IComparable
                                          BindingFlags.DeclaredOnly)
             .Where(current => current.IsLiteral == false)
             .Select(current => current.GetValue(null))
-            .Cast<T>();
+            .OfType<T>();
 
         return result;
     }
 
-    private static bool TryParse<TEnumeration>(Func<TEnumeration, bool> predicate, out TEnumeration enumeration) where TEnumeration : Enumeration
+    private static bool TryParse<TEnumeration>(Func<TEnumeration, bool> predicate, [NotNullWhen(true)] out TEnumeration? enumeration) where TEnumeration : Enumeration
     {
         enumeration = GetAll<TEnumeration>().FirstOrDefault(predicate);
 
-        return enumeration! != null!;
+        return enumeration is not null;
     }
 
 
@@ -36,7 +39,7 @@ public abstract class Enumeration : IComparable
 
 
     public static bool TryGetFromValueOrName<TEnumeration>
-        (string valueOrName, out TEnumeration enumeration) where TEnumeration : Enumeration
+        (string? valueOrName, [NotNullWhen(true)] out TEnumeration? enumeration) where TEnumeration : Enumeration
     {
         return TryParse
                    (item => item.Name == valueOrName, out enumeration) ||
@@ -62,26 +65,21 @@ public abstract class Enumeration : IComparable
     protected Enumeration(int value, string name)
     {
         Value = value;
-        Name = name;
+        _name = name ?? throw new ArgumentNullException(nameof(name), Diagnostics.ArgumentRequired);
     }
 
     public int Value { get; }
 
-    public string Name { get; }
+    public string Name => _name ?? throw new InvalidOperationException(string.Format(Validations.Required, nameof(Name)));
 
     public override string ToString()
     {
         return Name;
     }
 
-    public override bool Equals(object anotherObject)
+    public override bool Equals(object? anotherObject)
     {
-        if (anotherObject is null)
-        {
-            return false;
-        }
-
-        if (anotherObject is not Enumeration)
+        if (anotherObject is not Enumeration anotherEnumeration)
         {
             return false;
         }
@@ -90,8 +88,6 @@ public abstract class Enumeration : IComparable
         {
             return true;
         }
-
-        Enumeration anotherEnumeration = anotherObject as Enumeration;
 
         // For EF Core!
         if (GetRealType() != anotherEnumeration.GetRealType())
@@ -109,10 +105,13 @@ public abstract class Enumeration : IComparable
 
     public int CompareTo(object? otherObject)
     {
-        var result =
-            Value.CompareTo((otherObject as Enumeration).Value);
+        if (otherObject is null)
+            return 1;
 
-        return result;
+        if (otherObject is not Enumeration other)
+            throw new ArgumentException(Diagnostics.EnumerationComparisonInvalid, nameof(otherObject));
+
+        return Value.CompareTo(other.Value);
     }
 
     public override int GetHashCode()
@@ -127,7 +126,7 @@ public abstract class Enumeration : IComparable
             return right is null;
         }
 
-        return left.Equals(right!);
+        return left.Equals(right);
     }
 
     public static bool operator !=(Enumeration? left, Enumeration? right)
@@ -137,22 +136,22 @@ public abstract class Enumeration : IComparable
 
     public static bool operator <(Enumeration? left, Enumeration? right)
     {
-        return left is null ? right is not null : left.CompareTo(right!) < 0;
+        return left is null ? right is not null : left.CompareTo(right) < 0;
     }
 
     public static bool operator <=(Enumeration? left, Enumeration? right)
     {
-        return left is null || left.CompareTo(right!) <= 0;
+        return left is null || left.CompareTo(right) <= 0;
     }
 
     public static bool operator >(Enumeration? left, Enumeration? right)
     {
-        return left is not null && left.CompareTo(right!) > 0;
+        return left is not null && left.CompareTo(right) > 0;
     }
 
     public static bool operator >=(Enumeration? left, Enumeration? right)
     {
-        return left is null ? right is null : left.CompareTo(right!) >= 0;
+        return left is null ? right is null : left.CompareTo(right) >= 0;
     }
 
     /// <summary>
@@ -162,9 +161,9 @@ public abstract class Enumeration : IComparable
     {
         Type type = GetType();
 
-        if (type.ToString().Contains("Castle.Proxies."))
+        if (type.ToString().Contains("Castle.Proxies.") && type.BaseType is { } baseType)
         {
-            return type.BaseType;
+            return baseType;
         }
 
         return type;

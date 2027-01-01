@@ -8,6 +8,30 @@ namespace Domain.Tests.SharedKernel.Enumerations;
 public class GenderTests
 {
     [Fact]
+    public void TryLookupReturnsTheNamedOrNumericValueAndNullOnFailure()
+    {
+        Assert.True(Gender.TryGetFromValueOrName<Gender>(Gender.Female.Name, out var byName));
+        Assert.Same(Gender.Female, byName);
+        Assert.True(Gender.TryGetFromValueOrName<Gender>("0", out var byNumber));
+        Assert.Same(Gender.Male, byNumber);
+        Assert.False(Gender.TryGetFromValueOrName<Gender>("99", out var unknown));
+        Assert.Null(unknown);
+        Assert.False(Gender.TryGetFromValueOrName<Gender>(null, out var missing));
+        Assert.Null(missing);
+    }
+
+    [Fact]
+    public void ADefinedValueSortsAfterNull()
+    {
+        Gender? missing = null;
+
+        Assert.True(Gender.Male > missing);
+        Assert.False(Gender.Male <= missing);
+        Assert.True(missing < Gender.Male);
+        Assert.Throws<ArgumentException>(() => Gender.Male.CompareTo("0"));
+    }
+
+    [Fact]
     public void GetByValue_SendNull_ResultIsNotSuccess()
     {
         var result = Gender.GetByValue(null);

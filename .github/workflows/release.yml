@@ -41,7 +41,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - run: dotnet build sample-ddd-template.sln -c Release
+      - name: Restore and audit all dependencies
+        run: dotnet restore sample-ddd-template.sln -warnaserror -p:NuGetAudit=true -p:NuGetAuditMode=all
+      - run: dotnet build sample-ddd-template.sln -c Release --no-restore -warnaserror
       - run: dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
       - name: Run all Release tests with disposable SQL Server and Redis
         shell: pwsh

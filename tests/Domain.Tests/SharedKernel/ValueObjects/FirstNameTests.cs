@@ -10,7 +10,7 @@ public class FirstNameTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("     ")]
-    public void Create_SendNullOrEmpty_ResultIsNotSuccess(string value)
+    public void Create_SendNullOrEmpty_ResultIsNotSuccess(string? value)
     {
         var result = FirstName.Create(value);
         var errorMessage = string.Format(Validations.Required, DataDictionary.FirstName);

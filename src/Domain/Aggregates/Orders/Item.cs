@@ -1,11 +1,14 @@
 ﻿using Domain.Aggregates.Orders.ValueObjects;
 using Domain.Aggregates.Products;
 using Domain.SeedWork;
+using Common.Resources.Messages;
 
 namespace Domain.Aggregates.Orders;
 
 public class Item : Entity
 {
+    private readonly Count? _count;
+    private readonly Product? _product;
 
     private Item()
     {
@@ -13,11 +16,11 @@ public class Item : Entity
 
     public Item(Product product, Count count) : this()
     {
-        Count = count ?? throw new ArgumentNullException(paramName: nameof(count));
-        Product = product ?? throw new ArgumentNullException(paramName: nameof(product));
+        _count = count ?? throw new ArgumentNullException(nameof(count), Diagnostics.ArgumentRequired);
+        _product = product ?? throw new ArgumentNullException(nameof(product), Diagnostics.ArgumentRequired);
     }
 
-    public Count Count { get; } = Count.Default;
+    public Count Count => _count ?? throw new InvalidOperationException(string.Format(Validations.Required, nameof(Count)));
 
-    public Product Product { get; }
+    public Product Product => _product ?? throw new InvalidOperationException(string.Format(Validations.Required, nameof(Product)));
 }

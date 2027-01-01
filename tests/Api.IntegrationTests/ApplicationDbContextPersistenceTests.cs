@@ -28,6 +28,7 @@ namespace Api.IntegrationTests;
 
 public sealed class ApplicationDbContextPersistenceTests
 {
+    private const string InitialMigration = "20230806105228_init";
     private const string OutboxMigration = "20261230194034_AddTransactionalOutbox";
     private const string DispatchMigration = "20261230195100_AddOutboxDispatch";
 
@@ -49,11 +50,15 @@ public sealed class ApplicationDbContextPersistenceTests
 
         Assert.Equal(new[]
         {
-            "20230806105228_init", "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions",
+            InitialMigration, "20230806110346_refreshToken", "20261226170318_ProtectRefreshSessions",
             OutboxMigration, DispatchMigration
         }, db.Database.GetMigrations());
 
         var migrations = db.GetService<IMigrationsAssembly>();
+        var initial = migrations.CreateMigration(migrations.Migrations[InitialMigration], db.Database.ProviderName!);
+        Assert.IsType<Infrastructure.Migrations.@init>(initial);
+        Assert.NotNull(initial.TargetModel.FindEntityType("Domain.SharedKernel.Enumerations.Gender"));
+
         var snapshot = migrations.ModelSnapshot!;
         var latest = migrations.CreateMigration(migrations.Migrations[DispatchMigration],
             db.Database.ProviderName!);
@@ -230,8 +235,8 @@ public sealed class ApplicationDbContextPersistenceTests
         Assert.Equal(0, await db.SaveChangesAsync());
         publisher.Verify(p => p.PublishAsync(failed, CancellationToken.None), Times.Once);
         publisher.Verify(p => p.PublishAsync(next, CancellationToken.None), Times.Once);
-        Assert.Single(logger.Invocations.Where(call => call.Method.Name == nameof(ILogger.Log) &&
-            Equals(call.Arguments[0], LogLevel.Error)));
+        Assert.Single(logger.Invocations, call => call.Method.Name == nameof(ILogger.Log) &&
+            Equals(call.Arguments[0], LogLevel.Error));
         await using var check = CreateContext(options);
         Assert.Single(await check.Users.ToListAsync());
     });

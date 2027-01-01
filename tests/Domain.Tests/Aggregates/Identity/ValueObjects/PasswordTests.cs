@@ -11,7 +11,7 @@ public class PasswordTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("     ")]
-    public void Create_SendNullOrEmpty_ResultIsNotSuccess(string value)
+    public void Create_SendNullOrEmpty_ResultIsNotSuccess(string? value)
     {
         var result = Password.Create(value);
 

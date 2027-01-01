@@ -2,20 +2,20 @@
 
 public class SiteSettings
 {
-    public JwtSettings JwtSettings { get; set; }
-    public IdentitySettings IdentitySettings { get; set; }
-    public RedisSettings RedisSettings { get; set; }
-    public string LoginUrl { get; set; }
+    public JwtSettings JwtSettings { get; set; } = new();
+    public IdentitySettings IdentitySettings { get; set; } = new();
+    public RedisSettings RedisSettings { get; set; } = new();
+    public string? LoginUrl { get; set; }
     public bool UseTokenClaim { get; set; }
 
 }
 
 public class RedisSettings
 {
-    public string Connection { get; set; }
-    public string InstanceName { get; set; }
+    public string? Connection { get; set; }
+    public string? InstanceName { get; set; }
     public bool IsEnabled { get; set; }
-    public string Password { get; set; }
+    public string? Password { get; set; }
 
 }
 public class IdentitySettings
@@ -33,10 +33,10 @@ public class IdentitySettings
 }
 public class JwtSettings
 {
-    public string SecretKey { get; set; }
-    public string EncryptKey { get; set; }
-    public string Issuer { get; set; }
-    public string Audience { get; set; }
+    public string? SecretKey { get; set; }
+    public string? EncryptKey { get; set; }
+    public string? Issuer { get; set; }
+    public string? Audience { get; set; }
     public int NotBeforeMinutes { get; set; }
     public int ExpirationMinutes { get; set; }
 }

@@ -1,5 +1,6 @@
 ﻿using Api.Common.Authentication;
 using Api.Common.Swagger;
+using Common.Resources.Messages;
 using Application.Registration;
 using Infrastructure.Configuration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -34,8 +35,10 @@ public static class ServiceCollectionExtensions
             option.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
         }).AddJwtBearer(options =>
         {
-            var secretkey = Encoding.UTF8.GetBytes(jwtSettings.SecretKey);
-            var encryptKey = Convert.FromBase64String(jwtSettings.EncryptKey);
+            var secretkey = Encoding.UTF8.GetBytes(jwtSettings.SecretKey
+                ?? throw new InvalidOperationException(Diagnostics.JwtSigningKeyInvalid));
+            var encryptKey = Convert.FromBase64String(jwtSettings.EncryptKey
+                ?? throw new InvalidOperationException(Diagnostics.JwtEncryptionKeyInvalid));
 
             var validationParameters = new TokenValidationParameters
             {
@@ -89,7 +92,7 @@ public static class ServiceCollectionExtensions
                 {
                     Password = new OpenApiOAuthFlow
                     {
-                        TokenUrl = new Uri(siteSettings.LoginUrl, UriKind.Relative),
+                        TokenUrl = new Uri(siteSettings.LoginUrl ?? throw new InvalidOperationException(Diagnostics.LoginUrlInvalid), UriKind.Relative),
                         Scopes = new Dictionary<string, string>()
                     }
                 }

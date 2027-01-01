@@ -77,7 +77,7 @@ function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter,
 }
 
 function Invoke-PublishedApiTests([string]$Report, [string]$PublishDirectory) {
-    dotnet publish src/Api/Api.csproj -c Release -o $PublishDirectory
+    dotnet publish src/Api/Api.csproj -c Release -o $PublishDirectory -warnaserror -p:NuGetAuditMode=all
     $env:SAMPLE_E2E_API = Join-Path $PublishDirectory 'Api.dll'
     $env:SAMPLE_E2E_DIAGNOSTICS = (New-Item -ItemType Directory -Path (Join-Path $results.FullName $Report)).FullName
     Invoke-ReleaseTests -Project tests/Api.EndToEndTests -Report $Report -ExpectedCount 3
@@ -117,7 +117,7 @@ function Invoke-EndToEndTests {
         dotnet new sample-ddd-e2e --debug:custom-hive $hive --name E2eSample --output $instance
         Push-Location -LiteralPath $instance
         try {
-            dotnet build E2eSample.sln -c Release
+            dotnet build E2eSample.sln -c Release -warnaserror -p:NuGetAuditMode=all
             Invoke-PublishedApiTests 'e2e-generated' (Join-Path $work.FullName 'published-generated')
         }
         finally { Pop-Location }
@@ -187,7 +187,7 @@ Push-Location (Split-Path $PSScriptRoot)
 try {
     if (!$NoBuild) {
         $buildTarget = if ($EndToEndOnly) { 'tests/Api.EndToEndTests' } else { 'sample-ddd-template.sln' }
-        dotnet build $buildTarget -c Release
+        dotnet build $buildTarget -c Release -warnaserror -p:NuGetAuditMode=all
     }
 
     $env:PERMISSION_TEST_RUN = $run

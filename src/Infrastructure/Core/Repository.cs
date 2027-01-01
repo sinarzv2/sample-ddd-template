@@ -143,7 +143,7 @@ public class Repository<TEntity> where TEntity : class
             collection.Load();
     }
 
-    public virtual async Task LoadReferenceAsync<TProperty>(TEntity entity, Expression<Func<TEntity, TProperty>> referenceProperty, CancellationToken cancellationToken)
+    public virtual async Task LoadReferenceAsync<TProperty>(TEntity entity, Expression<Func<TEntity, TProperty?>> referenceProperty, CancellationToken cancellationToken)
         where TProperty : class
     {
         Attach(entity);
@@ -152,7 +152,7 @@ public class Repository<TEntity> where TEntity : class
             await reference.LoadAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public virtual void LoadReference<TProperty>(TEntity entity, Expression<Func<TEntity, TProperty>> referenceProperty)
+    public virtual void LoadReference<TProperty>(TEntity entity, Expression<Func<TEntity, TProperty?>> referenceProperty)
         where TProperty : class
     {
         Attach(entity);

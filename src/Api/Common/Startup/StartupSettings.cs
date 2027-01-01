@@ -50,7 +50,7 @@ internal static class StartupSettings
             JwtSettings = jwt,
             IdentitySettings = identity,
             RedisSettings = redis,
-            LoginUrl = loginUrl!,
+            LoginUrl = loginUrl,
             UseTokenClaim = useTokenClaim
         };
     }
@@ -101,7 +101,7 @@ internal static class StartupSettings
         {
             try
             {
-                if (ConfigurationOptions.Parse(redis.Connection).EndPoints.Count == 0)
+                if (ConfigurationOptions.Parse(redis.Connection ?? throw new ArgumentException(Diagnostics.RedisConfigurationInvalid)).EndPoints.Count == 0)
                     errors.Add(Diagnostics.RedisEndpointRequired);
             }
             catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidOperationException)

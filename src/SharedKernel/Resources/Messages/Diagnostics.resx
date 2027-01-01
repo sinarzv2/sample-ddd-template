@@ -130,6 +130,9 @@
   <data name="UseTokenClaimInvalid" xml:space="preserve">
     <value>مقدار SiteSettings:UseTokenClaim باید true یا false باشد.</value>
   </data>
+  <data name="EnumerationComparisonInvalid" xml:space="preserve">
+    <value>مقدار مقایسه باید از نوع Enumeration باشد.</value>
+  </data>
   <data name="ArgumentEmpty" xml:space="preserve">
     <value>آرگومان خالی است.</value>
   </data>

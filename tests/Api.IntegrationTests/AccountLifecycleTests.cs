@@ -372,8 +372,8 @@ public sealed class AccountLifecycleTests : IAsyncLifetime
             secondHandler.Handle(refresh, cancellationToken));
 
         Assert.NotSame(_connections.ConnectionFor(firstDb), _connections.ConnectionFor(secondDb));
-        var winner = Assert.Single(results.Where(result => result.IsSuccess));
-        AssertRefreshRejected(Assert.Single(results.Where(result => !result.IsSuccess)));
+        var winner = Assert.Single(results, result => result.IsSuccess);
+        AssertRefreshRejected(Assert.Single(results, result => !result.IsSuccess));
         AssertRefreshRejected(await Handle(refresh));
         Assert.True((await Handle(Refresh(winner.Data))).IsSuccess);
     }

@@ -2,7 +2,7 @@
 
 public static class StringExtensions
 {
-    public static bool HasValue(this string value, bool ignoreWhiteSpace = true)
+    public static bool HasValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] this string? value, bool ignoreWhiteSpace = true)
     {
         return ignoreWhiteSpace ? !string.IsNullOrWhiteSpace(value) : !string.IsNullOrEmpty(value);
     }
@@ -95,7 +95,7 @@ public static class StringExtensions
 
     public static string CleanString(this string text)
     {
-        text = text.Trim().FixPersianChars().NullIfEmpty();
+        text = text.Trim().FixPersianChars();
         while (text.Contains("  "))
         {
             text = text.Replace("  ", " ");
@@ -104,7 +104,7 @@ public static class StringExtensions
         return text;
     }
 
-    public static string NullIfEmpty(this string str)
+    public static string? NullIfEmpty(this string str)
     {
         return str.Length == 0 ? null : str;
     }

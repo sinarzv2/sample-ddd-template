@@ -1,10 +1,13 @@
 ﻿using Domain.Aggregates.Features.ValueObjects;
 using Domain.SeedWork;
+using Common.Resources.Messages;
 
 namespace Domain.Aggregates.Features;
 
 public class Feature : AggregateRoot
 {
+    private readonly FeatureName? _name;
+    private readonly PackageName? _packageName;
 
     private Feature()
     {
@@ -13,14 +16,14 @@ public class Feature : AggregateRoot
     public Feature(FeatureName name, PackageName packageName, Feature? parent)
     {
 
-        Name = name ?? throw new ArgumentNullException(paramName: nameof(name));
+        _name = name ?? throw new ArgumentNullException(nameof(name), Diagnostics.ArgumentRequired);
         Parent = parent;
-        PackageName = packageName ?? throw new ArgumentNullException(paramName: nameof(packageName));
+        _packageName = packageName ?? throw new ArgumentNullException(nameof(packageName), Diagnostics.ArgumentRequired);
     }
 
     public Feature? Parent { get; }
 
-    public FeatureName Name { get; } = FeatureName.Default;
+    public FeatureName Name => _name ?? throw new InvalidOperationException(string.Format(Validations.Required, nameof(Name)));
 
-    public PackageName PackageName { get; } = PackageName.Default;
+    public PackageName PackageName => _packageName ?? throw new InvalidOperationException(string.Format(Validations.Required, nameof(PackageName)));
 }

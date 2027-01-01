@@ -158,7 +158,8 @@ public static class DependencyInjection
 
     private static ConfigurationOptions CreateRedisOptions(RedisSettings settings)
     {
-        var options = ConfigurationOptions.Parse(settings.Connection);
+        var options = ConfigurationOptions.Parse(settings.Connection
+            ?? throw new InvalidOperationException(Common.Resources.Messages.Diagnostics.RedisConfigurationInvalid));
         if (!string.IsNullOrEmpty(settings.Password))
             options.Password = settings.Password;
         return options;

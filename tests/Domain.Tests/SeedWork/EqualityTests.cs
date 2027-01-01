@@ -20,7 +20,7 @@ public sealed class EqualityTests
         Assert.True(first == copy);
         Assert.Equal(first, copy);
         Assert.Equal(first.GetHashCode(), copy.GetHashCode());
-        Assert.True(new HashSet<Entity> { first }.Contains(copy));
+        Assert.Contains(copy, new HashSet<Entity> { first });
         Assert.False(first.Equals(feature));
         Assert.False(feature.Equals(first));
         Assert.True(first != another);
@@ -49,7 +49,7 @@ public sealed class EqualityTests
         Assert.True(first == copy);
         Assert.Equal(first, copy);
         Assert.Equal(first.GetHashCode(), copy.GetHashCode());
-        Assert.True(new HashSet<ValueObject> { first }.Contains(copy));
+        Assert.Contains(copy, new HashSet<ValueObject> { first });
         Assert.True(first != reversed);
         Assert.False(first.FirstName.Equals(LastName.Create("Sample").Data));
         Assert.False(first.Equals(null));
