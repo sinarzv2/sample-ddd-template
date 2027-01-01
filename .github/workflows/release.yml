@@ -45,6 +45,9 @@ jobs:
         run: dotnet restore sample-ddd-template.sln -warnaserror -p:NuGetAudit=true -p:NuGetAuditMode=all
       - run: dotnet build sample-ddd-template.sln -c Release --no-restore -warnaserror
       - run: dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
+      - name: Verify the coverage gate with synthetic reports
+        shell: pwsh
+        run: ./tests/Test-CoverageGate.ps1
       - name: Run all Release tests with disposable SQL Server and Redis
         shell: pwsh
         run: ./tests/Run-PermissionCacheCluster.ps1 -NoBuild -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'release-test-results')
@@ -56,4 +59,8 @@ jobs:
           path: |
             ${{ runner.temp }}/release-test-results/**/*.trx
             ${{ runner.temp }}/release-test-results/**/e2e-*/*.log
+            ${{ runner.temp }}/release-test-results/**/coverage.json
+            ${{ runner.temp }}/release-test-results/**/coverage/*.cobertura.xml
+            ${{ runner.temp }}/release-test-results/**/coverage/*.html
+            ${{ runner.temp }}/release-test-results/**/coverage/summary.json
           if-no-files-found: warn

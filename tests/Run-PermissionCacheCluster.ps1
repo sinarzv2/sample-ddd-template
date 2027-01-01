@@ -34,6 +34,7 @@ foreach ($variable in $testVariables) {
     $previous[$variable] = [Environment]::GetEnvironmentVariable($variable)
 }
 $failedReports = [System.Collections.Generic.List[string]]::new()
+$fullRun = !$SkipSuite -and !$SkipCluster -and !$EndToEndOnly
 
 function Wait-Ready([string]$Service, [scriptblock]$Probe) {
     $PSNativeCommandUseErrorActionPreference = $false
@@ -53,12 +54,19 @@ function Get-MappedPort([string]$Container, [int]$Port) {
 
 function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter, [int]$ExpectedCount) {
     $PSNativeCommandUseErrorActionPreference = $false
-    $arguments = @('test', $Project, '-c', 'Release', '--no-build', '--results-directory', $results.FullName,
+    $suiteDirectory = $results.FullName
+    if ($fullRun -and $Report -notlike 'e2e-*') {
+        $suiteDirectory = Join-Path $results.FullName $Report
+    }
+    $arguments = @('test', $Project, '-c', 'Release', '--no-build', '--results-directory', $suiteDirectory,
         '--logger', "trx;LogFileName=$Report.trx")
+    if ($suiteDirectory -ne $results.FullName) {
+        $arguments += '--collect', 'XPlat Code Coverage', '--settings', "$PSScriptRoot/coverage.runsettings"
+    }
     if ($Filter) { $arguments += '--filter', $Filter }
     dotnet @arguments
     $testExitCode = $LASTEXITCODE
-    $reportPath = Join-Path $results.FullName "$Report.trx"
+    $reportPath = Join-Path $suiteDirectory "$Report.trx"
     if (!(Test-Path -LiteralPath $reportPath)) {
         $failedReports.Add("$Report (missing TRX)")
         return
@@ -81,6 +89,27 @@ function Invoke-PublishedApiTests([string]$Report, [string]$PublishDirectory) {
     $env:SAMPLE_E2E_API = Join-Path $PublishDirectory 'Api.dll'
     $env:SAMPLE_E2E_DIAGNOSTICS = (New-Item -ItemType Directory -Path (Join-Path $results.FullName $Report)).FullName
     Invoke-ReleaseTests -Project tests/Api.EndToEndTests -Report $Report -ExpectedCount 3
+}
+
+function Invoke-UnitAndIntegrationTests([IO.DirectoryInfo]$results) {
+    if (!$SkipSuite) {
+        Invoke-ReleaseTests tests/Domain.Tests domain
+        Invoke-ReleaseTests tests/Application.Tests application
+        Invoke-ReleaseTests tests/Api.IntegrationTests integration-fast 'Integration!=RealService'
+        Invoke-ReleaseTests tests/Api.IntegrationTests integration-services 'Integration=RealService&FullyQualifiedName!~PermissionCacheClusterTests'
+    }
+    if (!$SkipCluster) {
+        Invoke-ReleaseTests tests/Api.IntegrationTests redis-cluster 'Integration=RealService&FullyQualifiedName~PermissionCacheClusterTests'
+    }
+    if ($fullRun) {
+        try {
+            & ./tests/Merge-Coverage.ps1 -ResultsDirectory $results.FullName
+        }
+        catch {
+            Write-Output "Coverage gate failed in $($results.FullName). $($_.Exception.Message)"
+            $failedReports.Add("coverage ($($results.Name))")
+        }
+    }
 }
 
 function Invoke-EndToEndTests {
@@ -118,6 +147,10 @@ function Invoke-EndToEndTests {
         Push-Location -LiteralPath $instance
         try {
             dotnet build E2eSample.sln -c Release -warnaserror -p:NuGetAuditMode=all
+            if ($fullRun) {
+                $generatedResults = New-Item -ItemType Directory -Path (Join-Path $results.FullName 'generated')
+                Invoke-UnitAndIntegrationTests $generatedResults
+            }
             Invoke-PublishedApiTests 'e2e-generated' (Join-Path $work.FullName 'published-generated')
         }
         finally { Pop-Location }
@@ -227,14 +260,8 @@ exec redis-server --aclfile /tmp/runner.acl --save "" --appendonly no
         Start-RedisCluster $network
     }
 
-    if (!$SkipSuite -and !$EndToEndOnly) {
-        Invoke-ReleaseTests tests/Domain.Tests domain
-        Invoke-ReleaseTests tests/Application.Tests application
-        Invoke-ReleaseTests tests/Api.IntegrationTests integration-fast 'Integration!=RealService'
-        Invoke-ReleaseTests tests/Api.IntegrationTests integration-services 'Integration=RealService&FullyQualifiedName!~PermissionCacheClusterTests'
-    }
-    if (!$SkipCluster -and !$EndToEndOnly) {
-        Invoke-ReleaseTests tests/Api.IntegrationTests redis-cluster 'Integration=RealService&FullyQualifiedName~PermissionCacheClusterTests'
+    if (!$EndToEndOnly) {
+        Invoke-UnitAndIntegrationTests $results
     }
     if (!$SkipSuite) {
         Invoke-EndToEndTests

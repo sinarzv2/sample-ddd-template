@@ -51,16 +51,28 @@ public sealed class PersianResourceTests
             (typeof(Diagnostics), Diagnostics.ResourceManager)
         })
         {
-            var keys = type.GetProperties(BindingFlags.Public | BindingFlags.Static)
+            var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Static)
                 .Where(property => property.PropertyType == typeof(string))
-                .Select(property => property.Name).Order();
+                .OrderBy(property => property.Name, StringComparer.Ordinal).ToArray();
             var neutral = manager.GetResourceSet(CultureInfo.InvariantCulture, true, false)!;
-            Assert.Equal(keys, neutral.Cast<DictionaryEntry>().Select(entry => (string)entry.Key).Order());
+            Assert.Equal(properties.Select(property => property.Name),
+                neutral.Cast<DictionaryEntry>().Select(entry => (string)entry.Key).Order(StringComparer.Ordinal));
 
-            foreach (var key in keys)
+            foreach (var property in properties)
             {
+                var key = property.Name;
                 var value = manager.GetString(key, culture);
                 Assert.False(string.IsNullOrWhiteSpace(value), $"{type.Name}.{key} is missing for {cultureName}.");
+                var previousCulture = CultureInfo.CurrentUICulture;
+                try
+                {
+                    CultureInfo.CurrentUICulture = culture;
+                    Assert.Equal(value, Assert.IsType<string>(property.GetValue(null)));
+                }
+                finally
+                {
+                    CultureInfo.CurrentUICulture = previousCulture;
+                }
                 // The three pre-existing registration diagnostics have English translations.
                 if (!cultureName.StartsWith("en", StringComparison.Ordinal) || key is not
                     (nameof(Diagnostics.ServiceRequiresClosedType) or nameof(Diagnostics.ServiceRequiresMatchingInterface)
@@ -90,6 +102,10 @@ public sealed class PersianResourceTests
                 Assert.Equal(arity, CompositeFormat.Parse(value).MinimumArgumentCount);
                 var indexes = Regex.Matches(value, @"\{(\d+)\}").Select(m => int.Parse(m.Groups[1].Value)).Distinct().Order();
                 Assert.Equal(Enumerable.Range(0, arity), indexes);
+                var arguments = Enumerable.Range(0, arity).Select(index => (object)$"[value-{index}]").ToArray();
+                var formatted = string.Format(culture, value, arguments);
+                foreach (var argument in arguments)
+                    Assert.Contains((string)argument, formatted, StringComparison.Ordinal);
             }
         }
     }

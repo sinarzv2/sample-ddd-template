@@ -11,6 +11,7 @@ using Common.Resources.Messages;
 using SharedKernel.Utilities;
 using Domain.Aggregates.Identity;
 using Domain.Aggregates.Identity.Events;
+using Domain.SeedWork;
 using Xunit;
 using Assert = Xunit.Assert;
 
@@ -82,6 +83,56 @@ public class AccountHandlerTests
         Assert.Empty(accounts.User.DomainEvents);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Password_change_for_an_unavailable_user_never_reaches_the_write(bool hasUserId)
+    {
+        var accounts = new FakeAccounts();
+        var handler = new ChangePasswordCommandHandler(accounts, new FakeCurrentUser(hasUserId ? Guid.NewGuid() : null));
+
+        var result = await handler.Handle(new ChangePasswordCommand(), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(Errors.UserNotFound.CleanString(), Assert.Single(result.Errors));
+        Assert.Null(accounts.PasswordChangeEvent);
+    }
+
+    [Fact]
+    public async Task Rejected_password_change_removes_only_its_own_pending_event()
+    {
+        var rejection = new FluentResult();
+        rejection.AddError(Errors.InvalidUsernameOrPassword);
+        var accounts = new FakeAccounts { PasswordChangeResult = rejection };
+        var previousEvent = accounts.User.RaisePasswordChangedEvent();
+        accounts.PreviousPasswordEvent = previousEvent;
+        var handler = new ChangePasswordCommandHandler(accounts, new FakeCurrentUser(accounts.User.Id));
+
+        var result = await handler.Handle(new ChangePasswordCommand
+        {
+            CurrentPassword = "incorrect",
+            NewPassword = "Sample_Test2"
+        }, CancellationToken.None);
+
+        Assert.Same(rejection, result);
+        Assert.Same(previousEvent, Assert.Single(accounts.User.DomainEvents));
+        Assert.IsType<UserPasswordChangedEvent>(accounts.PasswordChangeEvent);
+        Assert.NotSame(previousEvent, accounts.PasswordChangeEvent);
+    }
+
+    [Fact]
+    public async Task Invalid_registration_returns_domain_errors_before_persistence()
+    {
+        var accounts = new FakeAccounts();
+        var handler = new RegisterUserCommandHandler(accounts);
+
+        var result = await handler.Handle(new RegisterUserCommand(), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.NotEmpty(result.Errors);
+        Assert.Null(accounts.RegisteredUser);
+    }
+
     [Fact]
     public async Task Revoke_persists_a_cleared_session()
     {
@@ -139,6 +190,8 @@ public class AccountHandlerTests
             "09120000000", 1, "Sample", "User", new DateTime(1995, 1, 2)).Data;
 
         public bool SaveSucceeds { get; init; } = true;
+        public FluentResult PasswordChangeResult { get; init; } = new();
+        public IDomainEvent? PreviousPasswordEvent { get; set; }
         public int SaveAttempts { get; private set; }
         public User? RegisteredUser { get; private set; }
         public object? PasswordChangeEvent { get; private set; }
@@ -161,8 +214,8 @@ public class AccountHandlerTests
         public Task<FluentResult> ChangePasswordAsync(User user, string currentPassword, string newPassword)
         {
             Assert.Null(user.RefreshToken);
-            PasswordChangeEvent = Assert.Single(user.DomainEvents);
-            return Task.FromResult(new FluentResult());
+            PasswordChangeEvent = Assert.Single(user.DomainEvents, item => !ReferenceEquals(item, PreviousPasswordEvent));
+            return Task.FromResult(PasswordChangeResult);
         }
 
         public Task<FluentResult> RegisterAsync(User user, string password, CancellationToken cancellationToken)

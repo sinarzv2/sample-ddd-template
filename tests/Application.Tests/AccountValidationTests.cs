@@ -1,10 +1,13 @@
 using Application.Abstractions.Messaging;
 using Application.Accounts.Login;
+using Application.Accounts.ChangePassword;
 using Application.Accounts.Refresh;
 using Application.Accounts.Dtos;
 using Application.Common;
 using Application.Common.Exceptions;
 using Common.Resources.Messages;
+using Common.Resources;
+using Domain.Aggregates.Identity.ValueObjects;
 using FluentValidation;
 using SharedKernel.Results;
 using Xunit;
@@ -13,6 +16,23 @@ namespace Application.Tests;
 
 public class AccountValidationTests
 {
+    [Fact]
+    public void Password_change_formats_rule_limits_and_reports_confirmation_mismatch()
+    {
+        var result = new ChangePasswordValidator().Validate(new ChangePasswordCommand
+        {
+            CurrentPassword = "Sample_Test1",
+            NewPassword = "a1",
+            ConfirmNewPassword = "different"
+        });
+
+        Assert.Equal(2, result.Errors.Count);
+        Assert.Equal(string.Format(Validations.MinLength, DataDictionary.NewPassword, Password.MinLength),
+            Assert.Single(result.Errors, failure => failure.PropertyName == nameof(ChangePasswordCommand.NewPassword)).ErrorMessage);
+        Assert.Equal(Validations.ConfirmPassword,
+            Assert.Single(result.Errors, failure => failure.PropertyName == nameof(ChangePasswordCommand.ConfirmNewPassword)).ErrorMessage);
+    }
+
     [Fact]
     public async Task Login_with_missing_credentials_does_not_invoke_the_handler()
     {
