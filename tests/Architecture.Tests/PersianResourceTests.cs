@@ -9,7 +9,7 @@ using Common.Resources;
 using Common.Resources.Messages;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Architecture.Tests;
 
 public sealed class PersianResourceTests
 {
@@ -126,11 +126,7 @@ public sealed class PersianResourceTests
     [Fact]
     public void Project_failure_messages_are_resource_backed()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "sample-ddd-template.sln")))
-            root = root.Parent;
-        Assert.NotNull(root);
-        var sources = Path.Combine(root.FullName, "src");
+        var sources = SourceTree.Find();
 
         // Check literals at known message sinks. ArgumentNullException's first argument is a parameter name.
         // Structured logs and generated files are outside this source check.

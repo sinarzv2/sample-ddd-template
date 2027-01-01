@@ -24,7 +24,7 @@ using Moq;
 using Xunit;
 using RedisOptions = StackExchange.Redis.ConfigurationOptions;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 public sealed class ApplicationDbContextPersistenceTests
 {

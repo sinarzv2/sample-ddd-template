@@ -14,27 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate local Compose modes and Prometheus rules
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          $env:ACCEPT_EULA = 'Y'
-          $env:MSSQL_SA_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
-          $env:REDIS_PASSWORD = [guid]::NewGuid().ToString('N')
-          $env:SAMPLE_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'sample-template'
-          $env:SQLSERVER_DATA_DIR = Join-Path $env:SAMPLE_DATA_ROOT 'sqlserver'
-          docker compose config --quiet
-          $env:ELASTIC_PASSWORD = [guid]::NewGuid().ToString('N')
-          docker compose --profile logging config --quiet
-          $env:GRAFANA_ADMIN_PASSWORD = 'Aa1!' + [guid]::NewGuid().ToString('N')
-          docker compose --profile observability config --quiet
-          docker compose --profile logging --profile observability config --quiet
-          $env:SAMPLE_OBSERVABILITY_MODE = 'metrics'
-          docker compose --profile observability config --quiet otel-collector prometheus
-          docker compose --profile observability config --quiet otel-collector prometheus grafana
-
-          New-Item -ItemType Directory -Force (Join-Path $env:SAMPLE_DATA_ROOT 'prometheus') | Out-Null
-          docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
-          docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts.test.yml
+        run: ./tests/Test-ComposeConfiguration.ps1 -PrometheusRules
       - name: Check EF-only database access
         shell: pwsh
         run: ./.github/scripts/check-ef-only.ps1
@@ -45,9 +25,15 @@ jobs:
         run: dotnet restore sample-ddd-template.sln -warnaserror -p:NuGetAudit=true -p:NuGetAuditMode=all
       - run: dotnet build sample-ddd-template.sln -c Release --no-restore -warnaserror
       - run: dotnet test sample-ddd-template.sln -c Release --no-build --list-tests
+      - name: Check EF migration model
+        shell: pwsh
+        run: ./tests/Test-MigrationModel.ps1
       - name: Verify the coverage gate with synthetic reports
         shell: pwsh
         run: ./tests/Test-CoverageGate.ps1
+      - name: Verify Release TRX reporting and mandatory-test rejection
+        shell: pwsh
+        run: ./tests/Test-ReleaseTestReport.ps1
       - name: Run all Release tests with disposable SQL Server and Redis
         shell: pwsh
         run: ./tests/Run-PermissionCacheCluster.ps1 -NoBuild -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'release-test-results')

@@ -22,7 +22,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 // The expired-owner scenario listens to the process-wide outbox meter.
 [Collection(nameof(DisposableRedisCollection))]

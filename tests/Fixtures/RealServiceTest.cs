@@ -1,6 +1,6 @@
 using Xunit.v3;
 
-namespace Api.IntegrationTests;
+namespace TestFixtures;
 
 internal interface IRealServiceTest : ITraitAttribute
 {

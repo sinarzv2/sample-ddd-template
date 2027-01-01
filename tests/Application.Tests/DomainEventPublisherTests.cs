@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Application.Tests;
 
 public sealed class DomainEventPublisherTests
 {

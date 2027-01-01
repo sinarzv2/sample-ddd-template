@@ -13,9 +13,9 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using StackExchange.Redis;
 using Xunit;
-using static Api.IntegrationTests.PermissionCacheKeysTests;
+using static Infrastructure.IntegrationTests.PermissionCacheKeysTests;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 public sealed class PermissionCacheClusterTests(ITestOutputHelper output)
 {

@@ -35,11 +35,11 @@ $violations = foreach ($file in $files) {
 
     $source = [IO.File]::ReadAllText($path)
     if ($source.Contains([char]0)) { continue }
-    if ($file -eq 'tests/Api.IntegrationTests/DiscountCouponPersistenceTests.cs') {
+    if ($file -eq 'tests/Infrastructure.IntegrationTests/DiscountCouponPersistenceTests.cs') {
         # This assertion observes the command EF has already executed.
         $source = $source.Replace('command.CommandText.Contains("INSERT INTO [DiscountCoupons]", StringComparison.Ordinal)', '')
     }
-    if ($file -eq 'tests/Api.IntegrationTests/ArchitectureTests.cs') {
+    if ($file -eq 'tests/Architecture.Tests/ArchitectureTests.cs') {
         # The existing architecture test names the same forbidden APIs in its regex.
         $source = $source.Replace('@"\b(?:FromSql(?:Raw|Interpolated)?|SqlQuery(?:Raw)?|ExecuteSql(?:Raw|Interpolated)?(?:Async)?|GetDbConnection|CreateCommand|SqlConnection|SqlCommand|Dapper)\b"', '')
     }

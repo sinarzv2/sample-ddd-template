@@ -30,7 +30,7 @@ using System.Text.RegularExpressions;
 using System.Runtime.CompilerServices;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 public sealed class DiscountCouponPersistenceTests
 {

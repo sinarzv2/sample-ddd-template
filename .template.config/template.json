@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json.schemastore.org/template",
+  "author": "Sample DDD contributors",
+  "identity": "SampleDdd.CleanArchitecture",
+  "name": "Clean Architecture and DDD solution (.NET 11)",
+  "shortName": "ddd-clean",
+  "classifications": ["Clean Architecture", "DDD", "Web API"],
+  "tags": { "language": "C#", "type": "project" },
+  "sourceName": "sample-ddd-template",
+  "preferNameDirectory": true,
+  "primaryOutputs": [{ "path": "sample-ddd-template.sln" }],
+  "sources": [
+    {
+      "include": [
+        "sample-ddd-template.sln", "sample-ddd-template.sln.DotSettings",
+        "Directory.Packages.props", "global.json", "dotnet-tools.json",
+        "README.md", ".env.example", ".gitignore", ".gitattributes", "docker-compose.yml",
+        "src/**/*.cs", "src/**/*.csproj", "src/**/*.resx",
+        "src/Api/appsettings.json", "src/Api/appsettings.Development.json",
+        "src/Api/Properties/launchSettings.json", "src/Infrastructure/Permissions/Scripts/*.lua",
+        "tests/**/*.cs", "tests/**/*.csproj", "tests/*.ps1", "tests/coverage.runsettings",
+        "observability/*.yml", "observability/Find-GrafanaTrace.ps1",
+        "observability/grafana/**/*.yml", "observability/grafana/dashboards/*.json",
+        ".github/scripts/check-ef-only.ps1", ".github/workflows/release.yml",
+        "docs/template-capabilities.md", "docs/architecture.svg", "docs/step-*.md"
+      ],
+      "exclude": [
+        "**/[Bb]in/**", "**/[Oo]bj/**", "**/.git/**", "**/.vs/**", "**/.template.config/**",
+        "**/TestResults/**", "**/.env", "**/.env.*", "**/secrets/**",
+        "**/*[Ss]ecrets.json", "**/*.user", "**/*.pfx", "**/*.pem", "**/*.key"
+      ],
+      "modifiers": [{ "include": [".env.example"] }]
+    }
+  ]
+}

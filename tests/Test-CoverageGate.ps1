@@ -12,12 +12,15 @@ $sources = @{
 $suites = [ordered]@{
     domain = @('Domain', 'SharedKernel')
     application = @('Application', 'Domain', 'SharedKernel')
-    'integration-fast' = @($sources.Keys)
-    'integration-services' = @($sources.Keys)
+    architecture = @($sources.Keys)
+    'api-fast' = @($sources.Keys)
+    'api-services' = @($sources.Keys)
+    'infrastructure-fast' = @($sources.Keys)
+    'infrastructure-services' = @($sources.Keys)
     'redis-cluster' = @($sources.Keys)
 }
 
-function Write-Fixture([int]$LastDomainHit, [switch]$MissingAssembly) {
+function Write-Fixture([int]$LastDomainHit, [switch]$MissingAssembly, [string]$BelowThreshold) {
     foreach ($suite in $suites.Keys) {
         $path = Join-Path $workspace.FullName "$suite/00000000-0000-0000-0000-000000000001/coverage.json"
         New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
@@ -27,6 +30,7 @@ function Write-Fixture([int]$LastDomainHit, [switch]$MissingAssembly) {
             $lines = @{}
             foreach ($line in 1..10) {
                 $hits = if ($assembly -eq 'Infrastructure') { 0 }
+                    elseif ($assembly -eq $BelowThreshold -and $line -gt 7) { 0 }
                     elseif ($assembly -ne 'Domain') { 1 }
                     elseif ($suite -eq 'domain' -and $line -le 8) { 1 }
                     elseif ($suite -eq 'application' -and $line -eq $LastDomainHit) { 1 }
@@ -61,6 +65,10 @@ try {
     Assert-Rejected 'Coverage assembly Infrastructure is absent in redis-cluster'
     Write-Fixture -LastDomainHit 8
     Assert-Rejected 'Domain (8/10 < 90%)'
+    Write-Fixture -LastDomainHit 9 -BelowThreshold Application
+    Assert-Rejected 'Application (7/10 < 85%)'
+    Write-Fixture -LastDomainHit 9 -BelowThreshold SharedKernel
+    Assert-Rejected 'SharedKernel (7/10 < 80%)'
     Write-Fixture -LastDomainHit 9
     & "$PSScriptRoot/Merge-Coverage.ps1" -ResultsDirectory $workspace.FullName | Out-Null
     $summary = Get-Content -LiteralPath (Join-Path $workspace.FullName 'coverage/summary.json') -Raw | ConvertFrom-Json

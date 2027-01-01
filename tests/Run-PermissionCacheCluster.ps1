@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+. "$PSScriptRoot/Read-ReleaseTestReport.ps1"
 if ($SkipSuite -and $SkipCluster) { throw 'Select at least one test suite.' }
 if ($EndToEndOnly -and $SkipSuite) { throw 'EndToEndOnly requires the Release suite.' }
 
@@ -67,25 +68,16 @@ function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter,
     dotnet @arguments
     $testExitCode = $LASTEXITCODE
     $reportPath = Join-Path $suiteDirectory "$Report.trx"
-    if (!(Test-Path -LiteralPath $reportPath)) {
-        $failedReports.Add("$Report (missing TRX)")
-        return
-    }
-
-    [xml]$trx = Get-Content -LiteralPath $reportPath -Raw
-    $counts = $trx.TestRun.ResultSummary.Counters
-    $passed = [int]$counts.passed
-    $failed = [int]$counts.failed
-    $skipped = [int]$counts.notExecuted
-    Write-Output "$Report - passed $passed, failed $failed, skipped $skipped, total $($counts.total)"
-    if ($testExitCode -ne 0 -or $passed -eq 0 -or ($ExpectedCount -gt 0 -and $passed -ne $ExpectedCount) -or $skipped -ne 0 -or
-        $passed -ne [int]$counts.executed -or $passed -ne [int]$counts.total) {
+    $reportCounts = Read-ReleaseTestReport -Path $reportPath -TestExitCode $testExitCode -ExpectedCount $ExpectedCount
+    Write-Output "$Report - passed $($reportCounts.Passed ?? 'unknown'), failed $($reportCounts.Failed ?? 'unknown'), skipped $($reportCounts.Skipped ?? 'unknown'), total $($reportCounts.Total ?? 'unknown'), dotnet exit $testExitCode"
+    if ($reportCounts.Issues.Count -gt 0) {
+        Write-Output "$Report - $($reportCounts.Issues -join '; ')"
         $failedReports.Add($Report)
     }
 }
 
 function Invoke-PublishedApiTests([string]$Report, [string]$PublishDirectory) {
-    dotnet publish src/Api/Api.csproj -c Release -o $PublishDirectory -warnaserror -p:NuGetAuditMode=all
+    dotnet publish src/Api/Api.csproj -c Release -o $PublishDirectory -warnaserror -p:NuGetAudit=true -p:NuGetAuditMode=all
     $env:SAMPLE_E2E_API = Join-Path $PublishDirectory 'Api.dll'
     $env:SAMPLE_E2E_DIAGNOSTICS = (New-Item -ItemType Directory -Path (Join-Path $results.FullName $Report)).FullName
     Invoke-ReleaseTests -Project tests/Api.EndToEndTests -Report $Report -ExpectedCount 3
@@ -93,13 +85,16 @@ function Invoke-PublishedApiTests([string]$Report, [string]$PublishDirectory) {
 
 function Invoke-UnitAndIntegrationTests([IO.DirectoryInfo]$results) {
     if (!$SkipSuite) {
-        Invoke-ReleaseTests tests/Domain.Tests domain
-        Invoke-ReleaseTests tests/Application.Tests application
-        Invoke-ReleaseTests tests/Api.IntegrationTests integration-fast 'Integration!=RealService'
-        Invoke-ReleaseTests tests/Api.IntegrationTests integration-services 'Integration=RealService&FullyQualifiedName!~PermissionCacheClusterTests'
+        Invoke-ReleaseTests tests/Domain.Tests domain -ExpectedCount 242
+        Invoke-ReleaseTests tests/Application.Tests application -ExpectedCount 33
+        Invoke-ReleaseTests tests/Architecture.Tests architecture -ExpectedCount 38
+        Invoke-ReleaseTests tests/Infrastructure.IntegrationTests infrastructure-fast 'Integration!=RealService' -ExpectedCount 21
+        Invoke-ReleaseTests tests/Infrastructure.IntegrationTests infrastructure-services 'Integration=RealService&FullyQualifiedName!~PermissionCacheClusterTests' -ExpectedCount 44
+        Invoke-ReleaseTests tests/Api.IntegrationTests api-fast 'Integration!=RealService' -ExpectedCount 150
+        Invoke-ReleaseTests tests/Api.IntegrationTests api-services 'Integration=RealService' -ExpectedCount 30
     }
     if (!$SkipCluster) {
-        Invoke-ReleaseTests tests/Api.IntegrationTests redis-cluster 'Integration=RealService&FullyQualifiedName~PermissionCacheClusterTests'
+        Invoke-ReleaseTests tests/Infrastructure.IntegrationTests redis-cluster 'Integration=RealService&FullyQualifiedName~PermissionCacheClusterTests' -ExpectedCount 2
     }
     if ($fullRun) {
         try {
@@ -112,41 +107,84 @@ function Invoke-UnitAndIntegrationTests([IO.DirectoryInfo]$results) {
     }
 }
 
+function Assert-GeneratedTemplate([string]$Instance, [string]$SolutionName) {
+    $required = @(
+        "$SolutionName.sln", '.env.example', 'docker-compose.yml', 'dotnet-tools.json',
+        'README.md', 'docs/template-capabilities.md', 'docs/step-17f-outbox-dispatch.md',
+        'docs/step-17g-permission-outbox.md', '.github/workflows/release.yml',
+        'observability/Find-GrafanaTrace.ps1', 'observability/alerts.yml', 'observability/alerts.test.yml',
+        'observability/collector.yml', 'observability/collector.metrics.yml', 'observability/collector.jaeger.yml',
+        'observability/jaeger.yml', 'observability/prometheus.yml', 'observability/grafana/dashboards.yml',
+        'observability/grafana/dashboards/local-observability.json',
+        'observability/grafana/datasources/jaeger.yml', 'observability/grafana/datasources/metrics.yml',
+        'observability/grafana/datasources/prometheus.yml',
+        'src/Application/Abstractions/Persistence/IRepository.cs',
+        'src/Application/Abstractions/Persistence/IDiscountCouponRepository.cs',
+        'src/Application/Abstractions/Persistence/IUnitOfWork.cs',
+        'src/Infrastructure/Persistence/Repositories/DiscountCouponRepository.cs',
+        'src/Infrastructure/Persistence/Outbox/OutboxDispatcher.cs',
+        'src/Infrastructure/Migrations/20261230194034_AddTransactionalOutbox.cs',
+        'src/Infrastructure/Migrations/20261230195100_AddOutboxDispatch.cs',
+        'src/Infrastructure/Permissions/Scripts/Lookup.lua',
+        'src/Infrastructure/Permissions/Scripts/Publish.lua'
+    )
+    foreach ($file in $required) {
+        if (!(Test-Path -LiteralPath (Join-Path $Instance $file) -PathType Leaf)) {
+            throw "Generated solution is missing $file."
+        }
+    }
+    $forbidden = Get-ChildItem -LiteralPath $Instance -Recurse -Force | Where-Object {
+        $_.Name -in 'bin', 'obj', '.git', '.vs', '.template.config', 'TestResults', 'secrets' -or
+        ($_.Name -like '.env*' -and $_.Name -ne '.env.example') -or
+        $_.Name -like '*secrets.json' -or $_.Extension -in '.pfx', '.pem', '.key', '.user'
+    }
+    if ($forbidden) { throw 'The generated solution contains private files or build artifacts.' }
+
+    foreach ($project in 'Application', 'Infrastructure') {
+        [xml]$projectXml = Get-Content -Raw -LiteralPath (Join-Path $Instance "src/$project/$project.csproj")
+        $packages = $projectXml.SelectNodes('//PackageReference') | ForEach-Object { $_.GetAttribute('Include') }
+        $expected = if ($project -eq 'Application') { 'Scrutor' } else { 'Scrutor', 'Mapster', 'Mapster.DependencyInjection' }
+        foreach ($package in $expected) {
+            if ($package -notin $packages) { throw "Generated $project is missing $package." }
+        }
+    }
+    foreach ($configFile in 'appsettings.json', 'appsettings.Development.json') {
+        $config = Get-Content -Raw -LiteralPath (Join-Path $Instance "src/Api/$configFile") | ConvertFrom-Json
+        if ($config.ConnectionStrings.SqlServer -or $config.SiteSettings.JwtSettings.SecretKey -or
+            $config.SiteSettings.JwtSettings.EncryptKey -or $config.SiteSettings.RedisSettings.Password -or
+            $config.Logging.Elasticsearch.Password -or $config.Logging.Elasticsearch.ApiKey) {
+            throw 'Generated API configuration contains populated credential or database settings.'
+        }
+    }
+    $composeExample = Get-Content -LiteralPath (Join-Path $Instance '.env.example')
+    foreach ($key in 'MSSQL_SA_PASSWORD', 'REDIS_PASSWORD', 'ELASTIC_PASSWORD', 'GRAFANA_ADMIN_PASSWORD') {
+        $entry = @($composeExample -clike "$key=*")
+        if ($entry.Count -ne 1 -or $entry[0] -cne "$key=") {
+            throw "Generated .env.example must leave $key blank."
+        }
+    }
+    Write-Output "Verified template contents for $SolutionName."
+}
+
 function Invoke-EndToEndTests {
     $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "e2e-$run")
     try {
         Invoke-PublishedApiTests 'e2e-repository' (Join-Path $work.FullName 'published-repository')
 
-        # Stage the current source in a private dotnet-new hive. The smoke metadata
-        # exercises a named instance without registering a machine-wide template.
-        $source = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'source')
-        $paths = @('src', 'tests', 'observability', '.env.example', 'Directory.Packages.props',
-            'docker-compose.yml', 'global.json', 'sample-ddd-template.sln')
-        $files = git -c core.quotepath=false ls-files --cached --others --exclude-standard -- @paths
-        foreach ($file in $files | Sort-Object -Unique) {
-            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
-            $destination = Join-Path $source.FullName $file
-            New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
-            Copy-Item -LiteralPath $file -Destination $destination
-        }
-        $templateConfig = New-Item -ItemType Directory -Path (Join-Path $source.FullName '.template.config')
-        @{
-            '$schema' = 'http://json.schemastore.org/template'
-            identity = 'SampleDdd.EndToEndSmoke'
-            name = 'Sample DDD end-to-end smoke instance'
-            shortName = 'sample-ddd-e2e'
-            sourceName = 'sample-ddd-template'
-            preferNameDirectory = $true
-            sources = @(@{ include = @('**/*', '.env.example') })
-        } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $templateConfig.FullName 'template.json')
-
+        # A consumer checkout has no template metadata and runs its own published API tests.
+        if (!(Test-Path -LiteralPath '.template.config/template.json' -PathType Leaf)) { return }
         $hive = Join-Path $work.FullName 'template-hive'
         $instance = Join-Path $work.FullName 'instance'
-        dotnet new install $source.FullName --debug:custom-hive $hive
-        dotnet new sample-ddd-e2e --debug:custom-hive $hive --name E2eSample --output $instance
+        $solutionName = 'E2eSample'
+        dotnet new install . --debug:custom-hive $hive
+        dotnet new ddd-clean --debug:custom-hive $hive --name $solutionName --output $instance
+        Assert-GeneratedTemplate $instance $solutionName
         Push-Location -LiteralPath $instance
         try {
-            dotnet build E2eSample.sln -c Release -warnaserror -p:NuGetAuditMode=all
+            dotnet restore "$solutionName.sln" -warnaserror -p:NuGetAudit=true -p:NuGetAuditMode=all
+            dotnet build "$solutionName.sln" -c Release --no-restore -warnaserror
+            & ./tests/Test-ComposeConfiguration.ps1
+            & ./tests/Test-MigrationModel.ps1
             if ($fullRun) {
                 $generatedResults = New-Item -ItemType Directory -Path (Join-Path $results.FullName 'generated')
                 Invoke-UnitAndIntegrationTests $generatedResults
@@ -220,7 +258,7 @@ Push-Location (Split-Path $PSScriptRoot)
 try {
     if (!$NoBuild) {
         $buildTarget = if ($EndToEndOnly) { 'tests/Api.EndToEndTests' } else { 'sample-ddd-template.sln' }
-        dotnet build $buildTarget -c Release -warnaserror -p:NuGetAuditMode=all
+        dotnet build $buildTarget -c Release -warnaserror -p:NuGetAudit=true -p:NuGetAuditMode=all
     }
 
     $env:PERMISSION_TEST_RUN = $run
@@ -295,7 +333,7 @@ finally {
     }
     finally {
         foreach ($variable in $testVariables) {
-            [Environment]::SetEnvironmentVariable($variable, $previous[$variable])
+            [Environment]::SetEnvironmentVariable($variable, ($previous[$variable] ?? [NullString]::Value))
         }
         Pop-Location
     }

@@ -8,7 +8,7 @@ using Moq;
 using StackExchange.Redis;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 public sealed class PermissionCacheConnectionDeadlineTests(ITestOutputHelper output)
 {

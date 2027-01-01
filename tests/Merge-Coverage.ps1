@@ -10,8 +10,11 @@ $integrationAssemblies = @($minimums.Keys)
 $suites = [ordered]@{
     domain = @('Domain', 'SharedKernel')
     application = @('Application', 'Domain', 'SharedKernel')
-    'integration-fast' = $integrationAssemblies
-    'integration-services' = $integrationAssemblies
+    architecture = $integrationAssemblies
+    'api-fast' = $integrationAssemblies
+    'api-services' = $integrationAssemblies
+    'infrastructure-fast' = $integrationAssemblies
+    'infrastructure-services' = $integrationAssemblies
     'redis-cluster' = $integrationAssemblies
 }
 $assemblies = @{}

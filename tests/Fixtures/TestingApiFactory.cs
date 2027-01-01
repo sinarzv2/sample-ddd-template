@@ -4,7 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using System.Security.Cryptography;
 
-namespace Api.IntegrationTests;
+namespace TestFixtures;
 
 public sealed class TestingApiFactory : WebApplicationFactory<Program>
 {

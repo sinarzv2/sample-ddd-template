@@ -29,7 +29,7 @@ using Scrutor;
 using Xunit;
 using ApplicationRegistration = Application.DependencyInjection;
 
-namespace Api.IntegrationTests;
+namespace Architecture.Tests;
 
 public sealed class ServiceConventionTests
 {

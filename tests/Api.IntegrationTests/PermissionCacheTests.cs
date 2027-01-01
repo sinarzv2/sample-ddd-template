@@ -1329,9 +1329,6 @@ public sealed partial class PermissionCacheTests : IAsyncLifetime
 }
 
 // The lifecycle cases use the same Redis container that the permission cases pause.
-[CollectionDefinition(nameof(DisposableRedisCollection), DisableParallelization = true)]
-public sealed class DisposableRedisCollection;
-
 public sealed class PermissionServicesFactAttribute : FactAttribute, IRealServiceTest
 {
     public PermissionServicesFactAttribute(bool needsDocker = false, bool needsSqlDocker = false,

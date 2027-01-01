@@ -4,7 +4,7 @@ using Domain.Aggregates.Identity.ValueObjects;
 using Infrastructure.Identity.Persistence;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 public sealed class IdentityUserRecordTests
 {

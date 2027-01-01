@@ -3,7 +3,7 @@ using Infrastructure.Permissions;
 using StackExchange.Redis;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Infrastructure.IntegrationTests;
 
 public sealed class PermissionCacheKeysTests(ITestOutputHelper output)
 {

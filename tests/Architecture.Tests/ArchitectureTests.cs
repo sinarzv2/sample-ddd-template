@@ -10,7 +10,7 @@ using NetArchTest.Rules;
 using SharedKernel.Results;
 using Xunit;
 
-namespace Api.IntegrationTests;
+namespace Architecture.Tests;
 
 public sealed class ArchitectureTests
 {
@@ -28,7 +28,7 @@ public sealed class ArchitectureTests
     [InlineData("Application", "Domain")]
     public void Inner_projects_reference_only_their_allowed_projects(string project, params string[] allowed)
     {
-        var root = FindSourceRoot();
+        var root = SourceTree.Find();
         var projectFile = Path.Combine(root, project, project + ".csproj");
         var xml = XDocument.Load(projectFile);
         var references = xml.Descendants("ProjectReference")
@@ -72,7 +72,7 @@ public sealed class ArchitectureTests
         Assert.DoesNotContain(assemblies.SelectMany(assembly => assembly.GetReferencedAssemblies()),
             reference => IsMediatR(reference.Name));
 
-        var root = FindSourceRoot();
+        var root = SourceTree.Find();
         var projects = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
             .Append(Path.Combine(root, "..", "Directory.Packages.props"));
         foreach (var project in projects)
@@ -111,7 +111,7 @@ public sealed class ArchitectureTests
     [Fact]
     public void Application_does_not_declare_persistence_web_or_token_implementation_references()
     {
-        var project = XDocument.Load(Path.Combine(FindSourceRoot(), "Application", "Application.csproj"));
+        var project = XDocument.Load(Path.Combine(SourceTree.Find(), "Application", "Application.csproj"));
         var references = project.Descendants()
             .Where(item => item.Name.LocalName is "PackageReference" or "FrameworkReference" or "Reference")
             .Select(item => item.Attribute("Include")?.Value)
@@ -136,7 +136,7 @@ public sealed class ArchitectureTests
     [Fact]
     public void Production_source_does_not_use_handwritten_sql_queries()
     {
-        var root = FindSourceRoot();
+        var root = SourceTree.Find();
         var queryApis = new Regex(
             @"\b(?:FromSql(?:Raw|Interpolated)?|SqlQuery(?:Raw)?|ExecuteSql(?:Raw|Interpolated)?(?:Async)?|GetDbConnection|CreateCommand|SqlConnection|SqlCommand|Dapper)\b");
         var sqlStatements = new Regex(
@@ -173,18 +173,5 @@ public sealed class ArchitectureTests
             Assert.True(name is "System" or "netstandard" || name.StartsWith("System.", StringComparison.Ordinal) ||
                         allowed.Contains(name), $"{assembly.GetName().Name} references {name}.");
         });
-    }
-
-    private static string FindSourceRoot()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null;
-             directory = directory.Parent)
-        {
-            var source = Path.Combine(directory.FullName, "src");
-            if (File.Exists(Path.Combine(source, "Domain", "Domain.csproj")))
-                return source;
-        }
-
-        throw new DirectoryNotFoundException("Could not locate the solution source directory.");
     }
 }

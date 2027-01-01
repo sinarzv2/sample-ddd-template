@@ -25,6 +25,10 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Api.IntegrationTests", "tes
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Api.EndToEndTests", "tests\Api.EndToEndTests\Api.EndToEndTests.csproj", "{F2EA15F6-E046-4262-8578-E9094EE66ACD}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Infrastructure.IntegrationTests", "tests\Infrastructure.IntegrationTests\Infrastructure.IntegrationTests.csproj", "{DA3E93C5-C16E-4234-A7AA-9988326C47ED}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Architecture.Tests", "tests\Architecture.Tests\Architecture.Tests.csproj", "{0090D44A-4FEF-4009-AB9C-99919976A059}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -67,6 +71,14 @@ Global
 		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DA3E93C5-C16E-4234-A7AA-9988326C47ED}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DA3E93C5-C16E-4234-A7AA-9988326C47ED}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DA3E93C5-C16E-4234-A7AA-9988326C47ED}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DA3E93C5-C16E-4234-A7AA-9988326C47ED}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0090D44A-4FEF-4009-AB9C-99919976A059}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0090D44A-4FEF-4009-AB9C-99919976A059}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0090D44A-4FEF-4009-AB9C-99919976A059}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0090D44A-4FEF-4009-AB9C-99919976A059}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -81,6 +93,8 @@ Global
 		{94E90FEB-EBDC-4174-8EEE-8352364F3167} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
 		{C16EF1E0-F861-4D8B-BD4B-7A726DB8AA7B} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
 		{F2EA15F6-E046-4262-8578-E9094EE66ACD} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
+		{DA3E93C5-C16E-4234-A7AA-9988326C47ED} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
+		{0090D44A-4FEF-4009-AB9C-99919976A059} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {994389E5-8BEB-4AF8-ACD3-E9496DCE8857}
