@@ -297,6 +297,14 @@ dotnet test tests/Api.IntegrationTests -c Release --filter 'Integration!=RealSer
 
 The second command runs the integration tests that use in-process substitutes. The full CI job also runs the SQL Server and Redis suites and uploads the reports as `release-test-results`. See the [17H coverage matrix](docs/17H-verification.md).
 
+### Published API end-to-end tests
+
+```powershell
+pwsh -NoProfile -File tests/Run-PermissionCacheCluster.ps1 -EndToEndOnly
+```
+
+The runner publishes Release and tests the API over HTTP on a loopback Kestrel port with disposable SQL Server and Redis. It runs two fresh database scenarios and one preceding-schema upgrade against both the repository and an instance created by `dotnet new` using a temporary template and hive. The full Release run includes these scenarios. The reports are `e2e-repository.trx` and `e2e-generated.trx`. Failed scenarios save sanitized diagnostic logs with their reports.
+
 ### Optional OpenTelemetry
 
 Set `Telemetry__Enabled=true` to collect API metrics and traces. Set `Telemetry__OtlpEndpoint` explicitly to export them over OTLP HTTP/protobuf. [Step 17G3 configuration and data policy](docs/step-17g3-opentelemetry.md)

@@ -51,5 +51,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-test-results
-          path: ${{ runner.temp }}/release-test-results/**/*.trx
+          path: |
+            ${{ runner.temp }}/release-test-results/**/*.trx
+            ${{ runner.temp }}/release-test-results/**/e2e-*/*.log
           if-no-files-found: warn

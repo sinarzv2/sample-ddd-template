@@ -2,6 +2,7 @@
 param(
     [switch]$SkipSuite,
     [switch]$SkipCluster,
+    [switch]$EndToEndOnly,
     [switch]$NoBuild,
     [string]$ResultsDirectory = [IO.Path]::GetTempPath()
 )
@@ -9,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($SkipSuite -and $SkipCluster) { throw 'Select at least one test suite.' }
+if ($EndToEndOnly -and $SkipSuite) { throw 'EndToEndOnly requires the Release suite.' }
 
 $redisImage = 'redis:8.12.2-alpine3.23'
 $sqlImage = 'mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04'
@@ -23,7 +25,9 @@ $testVariables = @(
     'PERMISSION_TEST_SQL', 'PERMISSION_TEST_REDIS', 'PERMISSION_TEST_REDIS_CONTAINER',
     'PERMISSION_TEST_SQL_CONTAINER', 'STEP6_TEST_REDIS_ENDPOINT', 'STEP6_TEST_REDIS_PASSWORD',
     'COUPON_TEST_SQL', 'PERSISTENCE_TEST_SQL', 'PERMISSION_TEST_CLUSTER', 'PERMISSION_CLUSTER_PASSWORD',
-    'PERMISSION_CLUSTER_MARKER', 'PERMISSION_CLUSTER_ADMIN_PASSWORD', 'PERMISSION_CLUSTER_FAULT_PASSWORD'
+    'PERMISSION_CLUSTER_MARKER', 'PERMISSION_CLUSTER_ADMIN_PASSWORD', 'PERMISSION_CLUSTER_FAULT_PASSWORD',
+    'SAMPLE_E2E_API', 'SAMPLE_E2E_DIAGNOSTICS', 'SAMPLE_E2E_SQL_PORT', 'SAMPLE_E2E_REDIS_PORT',
+    'SAMPLE_E2E_SQL_PASSWORD', 'SAMPLE_E2E_REDIS_PASSWORD'
 )
 $previous = @{}
 foreach ($variable in $testVariables) {
@@ -47,7 +51,7 @@ function Get-MappedPort([string]$Container, [int]$Port) {
     [int]$Matches[1]
 }
 
-function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter) {
+function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter, [int]$ExpectedCount) {
     $PSNativeCommandUseErrorActionPreference = $false
     $arguments = @('test', $Project, '-c', 'Release', '--no-build', '--results-directory', $results.FullName,
         '--logger', "trx;LogFileName=$Report.trx")
@@ -66,9 +70,65 @@ function Invoke-ReleaseTests([string]$Project, [string]$Report, [string]$Filter)
     $failed = [int]$counts.failed
     $skipped = [int]$counts.notExecuted
     Write-Output "$Report - passed $passed, failed $failed, skipped $skipped, total $($counts.total)"
-    if ($testExitCode -ne 0 -or $passed -eq 0 -or $skipped -ne 0 -or
+    if ($testExitCode -ne 0 -or $passed -eq 0 -or ($ExpectedCount -gt 0 -and $passed -ne $ExpectedCount) -or $skipped -ne 0 -or
         $passed -ne [int]$counts.executed -or $passed -ne [int]$counts.total) {
         $failedReports.Add($Report)
+    }
+}
+
+function Invoke-PublishedApiTests([string]$Report, [string]$PublishDirectory) {
+    dotnet publish src/Api/Api.csproj -c Release -o $PublishDirectory
+    $env:SAMPLE_E2E_API = Join-Path $PublishDirectory 'Api.dll'
+    $env:SAMPLE_E2E_DIAGNOSTICS = (New-Item -ItemType Directory -Path (Join-Path $results.FullName $Report)).FullName
+    Invoke-ReleaseTests -Project tests/Api.EndToEndTests -Report $Report -ExpectedCount 3
+}
+
+function Invoke-EndToEndTests {
+    $work = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "e2e-$run")
+    try {
+        Invoke-PublishedApiTests 'e2e-repository' (Join-Path $work.FullName 'published-repository')
+
+        # Stage the current source in a private dotnet-new hive. The smoke metadata
+        # exercises a named instance without registering a machine-wide template.
+        $source = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'source')
+        $paths = @('src', 'tests', 'observability', '.env.example', 'Directory.Packages.props',
+            'docker-compose.yml', 'global.json', 'sample-ddd-template.sln')
+        $files = git -c core.quotepath=false ls-files --cached --others --exclude-standard -- @paths
+        foreach ($file in $files | Sort-Object -Unique) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+            $destination = Join-Path $source.FullName $file
+            New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
+            Copy-Item -LiteralPath $file -Destination $destination
+        }
+        $templateConfig = New-Item -ItemType Directory -Path (Join-Path $source.FullName '.template.config')
+        @{
+            '$schema' = 'http://json.schemastore.org/template'
+            identity = 'SampleDdd.EndToEndSmoke'
+            name = 'Sample DDD end-to-end smoke instance'
+            shortName = 'sample-ddd-e2e'
+            sourceName = 'sample-ddd-template'
+            preferNameDirectory = $true
+            sources = @(@{ include = @('**/*', '.env.example') })
+        } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $templateConfig.FullName 'template.json')
+
+        $hive = Join-Path $work.FullName 'template-hive'
+        $instance = Join-Path $work.FullName 'instance'
+        dotnet new install $source.FullName --debug:custom-hive $hive
+        dotnet new sample-ddd-e2e --debug:custom-hive $hive --name E2eSample --output $instance
+        Push-Location -LiteralPath $instance
+        try {
+            dotnet build E2eSample.sln -c Release
+            Invoke-PublishedApiTests 'e2e-generated' (Join-Path $work.FullName 'published-generated')
+        }
+        finally { Pop-Location }
+    }
+    finally {
+        $expected = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) "e2e-$run"))
+        $resolved = Get-Item -LiteralPath $work.FullName
+        if ($resolved.FullName -ne $expected -or $resolved.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'Refusing to remove a directory outside the owned E2E workspace.'
+        }
+        Remove-Item -LiteralPath $resolved.FullName -Recurse -Force
     }
 }
 
@@ -126,7 +186,8 @@ exec sleep infinity
 Push-Location (Split-Path $PSScriptRoot)
 try {
     if (!$NoBuild) {
-        dotnet build sample-ddd-template.sln -c Release
+        $buildTarget = if ($EndToEndOnly) { 'tests/Api.EndToEndTests' } else { 'sample-ddd-template.sln' }
+        dotnet build $buildTarget -c Release
     }
 
     $env:PERMISSION_TEST_RUN = $run
@@ -157,19 +218,26 @@ exec redis-server --aclfile /tmp/runner.acl --save "" --appendonly no
     $env:STEP6_TEST_REDIS_PASSWORD = $redisPassword
     $env:COUPON_TEST_SQL = $connection
     $env:PERSISTENCE_TEST_SQL = $connection
+    $env:SAMPLE_E2E_SQL_PORT = [string]$sqlPort
+    $env:SAMPLE_E2E_REDIS_PORT = [string]$redisPort
+    $env:SAMPLE_E2E_SQL_PASSWORD = $env:MSSQL_SA_PASSWORD
+    $env:SAMPLE_E2E_REDIS_PASSWORD = $redisPassword
     Remove-Item Env:PERMISSION_TEST_CLUSTER -ErrorAction SilentlyContinue
-    if (!$SkipCluster) {
+    if (!$SkipCluster -and !$EndToEndOnly) {
         Start-RedisCluster $network
     }
 
-    if (!$SkipSuite) {
+    if (!$SkipSuite -and !$EndToEndOnly) {
         Invoke-ReleaseTests tests/Domain.Tests domain
         Invoke-ReleaseTests tests/Application.Tests application
         Invoke-ReleaseTests tests/Api.IntegrationTests integration-fast 'Integration!=RealService'
         Invoke-ReleaseTests tests/Api.IntegrationTests integration-services 'Integration=RealService&FullyQualifiedName!~PermissionCacheClusterTests'
     }
-    if (!$SkipCluster) {
+    if (!$SkipCluster -and !$EndToEndOnly) {
         Invoke-ReleaseTests tests/Api.IntegrationTests redis-cluster 'Integration=RealService&FullyQualifiedName~PermissionCacheClusterTests'
+    }
+    if (!$SkipSuite) {
+        Invoke-EndToEndTests
     }
     if ($failedReports.Count -gt 0) {
         throw "Release tests failed or did not execute in full. See reports: $($failedReports -join ', ')."

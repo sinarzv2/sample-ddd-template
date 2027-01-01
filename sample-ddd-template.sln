@@ -23,6 +23,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Application.Tests", "tests\
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Api.IntegrationTests", "tests\Api.IntegrationTests\Api.IntegrationTests.csproj", "{C16EF1E0-F861-4D8B-BD4B-7A726DB8AA7B}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Api.EndToEndTests", "tests\Api.EndToEndTests\Api.EndToEndTests.csproj", "{F2EA15F6-E046-4262-8578-E9094EE66ACD}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -61,6 +63,10 @@ Global
 		{C16EF1E0-F861-4D8B-BD4B-7A726DB8AA7B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C16EF1E0-F861-4D8B-BD4B-7A726DB8AA7B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C16EF1E0-F861-4D8B-BD4B-7A726DB8AA7B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F2EA15F6-E046-4262-8578-E9094EE66ACD}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -74,6 +80,7 @@ Global
 		{E005F597-4CAC-4C46-BDCF-EA827A4F5BF3} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
 		{94E90FEB-EBDC-4174-8EEE-8352364F3167} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
 		{C16EF1E0-F861-4D8B-BD4B-7A726DB8AA7B} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
+		{F2EA15F6-E046-4262-8578-E9094EE66ACD} = {C56FC4AB-3059-43C1-A246-CEDF5DBBBD73}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {994389E5-8BEB-4AF8-ACD3-E9496DCE8857}
